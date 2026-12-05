@@ -78,8 +78,10 @@ from src.notification_sender.custom_webhook_sender import (
     redact_unquoted_credentials,
 )
 from src.llm.errors import call_litellm_with_param_recovery
+from src.llm.acp_backend import AcpGenerationBackend
 from src.llm.backend_factory import get_local_backend_metadata
 from src.llm.backend_registry import (
+    ACP_GENERATION_BACKEND_IDS,
     AUTO_AGENT_BACKEND_ID,
     CODEX_CLI_BACKEND_ID,
     GENERATION_ONLY_BACKEND_IDS,
@@ -4532,7 +4534,11 @@ class SystemConfigService:
         )
         if generation_backend in LOCAL_CLI_GENERATION_BACKEND_IDS:
             preset = get_local_backend_metadata(generation_backend)
-            if shutil.which(preset.executable):
+            has_executable = bool(shutil.which(preset.executable)) or (
+                generation_backend in ACP_GENERATION_BACKEND_IDS
+                and AcpGenerationBackend(config={}).get_config_error() is None
+            )
+            if has_executable:
                 return self._setup_check(
                     "llm_primary",
                     ("LLM 主渠道", "Primary LLM channel"),

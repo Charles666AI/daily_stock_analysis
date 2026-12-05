@@ -85,6 +85,15 @@ _ACP_STATIC_INSTRUCTION = (
 
 
 @dataclass(frozen=True)
+class AcpCommandCandidate:
+    """One executable + argv candidate for launching an ACP server."""
+
+    executable: str
+    acp_args: Tuple[str, ...]
+    fallback_acp_args: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class AcpAgentPreset:
     """Safe ACP executable preset."""
 
@@ -93,16 +102,24 @@ class AcpAgentPreset:
     acp_args: Tuple[str, ...]
     display_name: str
     fallback_acp_args: Tuple[str, ...] = ()
+    candidates: Tuple[AcpCommandCandidate, ...] = ()
     model_config_field: str = ""
     model_env_name: str = ""
 
 
 GEMINI_ACP_PRESET = AcpAgentPreset(
     preset_id=GEMINI_ACP_BACKEND_ID,
-    executable="gemini",
-    acp_args=("--acp",),
-    fallback_acp_args=("--experimental-acp",),
-    display_name="Gemini CLI (ACP)",
+    executable="agy",
+    acp_args=("acp",),
+    display_name="Antigravity / Gemini ACP",
+    candidates=(
+        AcpCommandCandidate(executable="agy", acp_args=("acp",)),
+        AcpCommandCandidate(
+            executable="gemini",
+            acp_args=("--acp",),
+            fallback_acp_args=("--experimental-acp",),
+        ),
+    ),
     model_config_field="gemini_acp_model",
     model_env_name="GEMINI_ACP_MODEL",
 )
@@ -162,6 +179,10 @@ def build_acp_child_env(source: Optional[Mapping[str, str]] = None) -> Dict[str,
     source_env = source if source is not None else os.environ
     child_env = build_local_cli_env(source_env)
     child_env["NO_COLOR"] = "1"
+    for win_dir_key in ("LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
+        raw_dir = source_env.get(win_dir_key)
+        if raw_dir and not any(ch in raw_dir for ch in ("\r", "\n", "\x00")):
+            child_env[win_dir_key] = raw_dir
     for key in _PROXY_URL_ENV_NAMES:
         raw_val = source_env.get(key)
         if raw_val and _is_credential_free_proxy_url(raw_val):
@@ -227,35 +248,74 @@ def terminate_acp_process_tree(process: subprocess.Popen[bytes], *, force: bool 
 
 
 @dataclass(frozen=True)
-class _DiscoveredModelState:
-    current_model: str = ""
-    available_models: Tuple[str, ...] = ()
-    selection_mode: str = "set_model"
+class _ModelChoice:
+    wire_value: str
+    selection_mode: str  # "set_model" | "set_config_option"
     config_option_id: str = "model"
 
 
+@dataclass(frozen=True)
+class _DiscoveredModelState:
+    current_model: str = ""
+    available_models: Tuple[str, ...] = ()
+    choices: Tuple[Tuple[str, _ModelChoice], ...] = ()
+
+    def match_requested_model(self, requested: str) -> Optional[_ModelChoice]:
+        """Resolve an exact or case-insensitive ID/name match to its RPC selection action."""
+        target = (requested or "").strip()
+        if not target:
+            return None
+        if not self.choices:
+            return _ModelChoice(wire_value=target, selection_mode="set_model")
+        for key, choice in self.choices:
+            if key == target:
+                return choice
+        lowered = target.lower()
+        for key, choice in self.choices:
+            if key.lower() == lowered:
+                return choice
+        return None
+
+
 def _parse_session_model_state(session_result: Mapping[str, Any]) -> _DiscoveredModelState:
-    """Extract active and available models from legacy ``models`` or ``configOptions``."""
+    """Extract active and available models from ``models`` and ``configOptions``."""
+
+    current = ""
+    available: List[str] = []
+    choices: List[Tuple[str, _ModelChoice]] = []
+    seen_keys: set[str] = set()
+
+    def register_choice(key: str, choice: _ModelChoice, *, is_primary_id: bool) -> None:
+        cleaned = key.strip()
+        if not cleaned:
+            return
+        if is_primary_id and cleaned not in available:
+            available.append(cleaned)
+        if cleaned not in seen_keys:
+            seen_keys.add(cleaned)
+            choices.append((cleaned, choice))
 
     models_block = session_result.get("models")
     if isinstance(models_block, Mapping):
         current = str(models_block.get("currentModelId") or "").strip()
-        available: List[str] = []
         raw_list = models_block.get("availableModels")
         if isinstance(raw_list, list):
             for entry in raw_list:
                 if isinstance(entry, Mapping):
                     model_id = str(entry.get("modelId") or entry.get("id") or "").strip()
-                    if model_id and model_id not in available:
-                        available.append(model_id)
+                    label = str(entry.get("name") or "").strip()
+                    if model_id:
+                        choice = _ModelChoice(wire_value=model_id, selection_mode="set_model")
+                        register_choice(model_id, choice, is_primary_id=True)
+                        if label:
+                            register_choice(label, choice, is_primary_id=False)
                 elif isinstance(entry, str) and entry.strip():
-                    if entry.strip() not in available:
-                        available.append(entry.strip())
-        return _DiscoveredModelState(
-            current_model=current,
-            available_models=tuple(available),
-            selection_mode="set_model",
-        )
+                    model_id = entry.strip()
+                    register_choice(
+                        model_id,
+                        _ModelChoice(wire_value=model_id, selection_mode="set_model"),
+                        is_primary_id=True,
+                    )
 
     config_options = session_result.get("configOptions")
     if isinstance(config_options, list):
@@ -266,33 +326,37 @@ def _parse_session_model_state(session_result: Mapping[str, Any]) -> _Discovered
             opt_id = str(option.get("id") or "").strip()
             if category != "model" and opt_id.lower() != "model":
                 continue
-            current = str(option.get("currentValue") or "").strip()
-            available = []
+            if not current:
+                current = str(option.get("currentValue") or "").strip()
+            cfg_id = opt_id or "model"
             raw_opts = option.get("options")
             if isinstance(raw_opts, list):
                 for item in raw_opts:
                     if not isinstance(item, Mapping):
                         continue
-                    # Config options can be flat or grouped under "options"
                     nested = item.get("options")
-                    if isinstance(nested, list):
-                        for sub in nested:
-                            if isinstance(sub, Mapping):
-                                val = str(sub.get("value") or sub.get("id") or "").strip()
-                                if val and val not in available:
-                                    available.append(val)
-                        continue
-                    val = str(item.get("value") or item.get("id") or "").strip()
-                    if val and val not in available:
-                        available.append(val)
-            return _DiscoveredModelState(
-                current_model=current,
-                available_models=tuple(available),
-                selection_mode="set_config_option",
-                config_option_id=opt_id or "model",
-            )
+                    entries = nested if isinstance(nested, list) else [item]
+                    for sub in entries:
+                        if not isinstance(sub, Mapping):
+                            continue
+                        val = str(sub.get("value") or sub.get("id") or "").strip()
+                        label = str(sub.get("name") or "").strip()
+                        if val:
+                            choice = _ModelChoice(
+                                wire_value=val,
+                                selection_mode="set_config_option",
+                                config_option_id=cfg_id,
+                            )
+                            register_choice(val, choice, is_primary_id=True)
+                            if label:
+                                register_choice(label, choice, is_primary_id=False)
+            break
 
-    return _DiscoveredModelState()
+    return _DiscoveredModelState(
+        current_model=current,
+        available_models=tuple(available),
+        choices=tuple(choices),
+    )
 
 
 def _extract_chunk_text(content: Any) -> str:
@@ -372,7 +436,7 @@ class AcpGenerationBackend(GenerationBackend):
         response_validator: Optional[Callable[[str], None]] = None,
         audit_context: Optional[Dict[str, Any]] = None,
     ) -> GenerationResult:
-        executable, executable_summary = self._resolve_executable()
+        executable, active_candidate, executable_summary = self._resolve_executable()
         configured_model = self._get_configured_model()
         timeout_seconds = min(
             _positive_int(
@@ -407,9 +471,9 @@ class AcpGenerationBackend(GenerationBackend):
             "model_override": bool(configured_model),
         }
 
-        arg_candidates: List[Tuple[str, ...]] = [self._preset.acp_args]
-        if self._preset.fallback_acp_args:
-            arg_candidates.append(self._preset.fallback_acp_args)
+        arg_candidates: List[Tuple[str, ...]] = [active_candidate.acp_args]
+        if active_candidate.fallback_acp_args:
+            arg_candidates.append(active_candidate.fallback_acp_args)
 
         with _local_cli_concurrency_slot(concurrency_limit):
             self._emit_progress(stream_progress_callback, 0)
@@ -498,7 +562,7 @@ class AcpGenerationBackend(GenerationBackend):
         deadline = time.monotonic() + timeout_seconds
 
         try:
-            with tempfile.TemporaryDirectory(prefix="dsa-acp-") as cwd:
+            with tempfile.TemporaryDirectory(prefix="dsa-acp-", ignore_cleanup_errors=True) as cwd:
                 cwd_path = Path(cwd)
                 try:
                     cwd_path.chmod(0o700)
@@ -892,10 +956,8 @@ class AcpGenerationBackend(GenerationBackend):
                             diagnostics["available_models_count"] = len(model_state.available_models)
 
                         if configured_model:
-                            if (
-                                model_state.available_models
-                                and configured_model not in model_state.available_models
-                            ):
+                            matched_choice = model_state.match_requested_model(configured_model)
+                            if matched_choice is None:
                                 raise self._error(
                                     GenerationErrorCode.CAPABILITY_UNSUPPORTED,
                                     stage="configuration",
@@ -908,17 +970,17 @@ class AcpGenerationBackend(GenerationBackend):
                                         "requested_model": configured_model,
                                         "available_models": [
                                             redact_diagnostic_text(m, limit=80)
-                                            for m in model_state.available_models[:20]
+                                            for m in model_state.available_models[:25]
                                         ],
                                     },
                                 )
-                            if model_state.selection_mode == "set_config_option":
+                            if matched_choice.selection_mode == "set_config_option":
                                 call_rpc(
                                     "session/set_config_option",
                                     {
                                         "sessionId": session_id,
-                                        "configId": model_state.config_option_id,
-                                        "value": configured_model,
+                                        "configId": matched_choice.config_option_id,
+                                        "value": matched_choice.wire_value,
                                     },
                                 )
                             else:
@@ -926,10 +988,10 @@ class AcpGenerationBackend(GenerationBackend):
                                     "session/set_model",
                                     {
                                         "sessionId": session_id,
-                                        "modelId": configured_model,
+                                        "modelId": matched_choice.wire_value,
                                     },
                                 )
-                            resolved_model = configured_model
+                            resolved_model = matched_choice.wire_value
 
                         prompt_res = call_rpc(
                             "session/prompt",
@@ -967,7 +1029,8 @@ class AcpGenerationBackend(GenerationBackend):
                                 },
                             )
                     finally:
-                        terminate_acp_process_tree(process, force=False)
+                        terminate_acp_process_tree(process, force=True)
+                        reader.join(timeout=1.0)
                         attach_stderr_preview()
 
                     final_text = "".join(text_chunks).strip()
@@ -1063,31 +1126,58 @@ class AcpGenerationBackend(GenerationBackend):
             pass
         diagnostics["gemini_project_settings_hardened"] = True
 
-    def _resolve_executable(self) -> Tuple[str, Dict[str, str]]:
-        tokens = [self._preset.executable, *self._preset.acp_args, *self._preset.fallback_acp_args]
-        unsafe = _first_unsafe_token(tokens)
-        if unsafe:
-            raise self._error(
-                GenerationErrorCode.UNSAFE_CONFIG,
-                stage="configuration",
-                retryable=False,
-                fallbackable=False,
-                details={"reason": "shell_metachar", "token_preview": unsafe},
-            )
-        resolved = shutil.which(self._preset.executable)
-        if not resolved:
-            raise self._error(
-                GenerationErrorCode.COMMAND_NOT_FOUND,
-                stage="configuration",
-                retryable=False,
-                fallbackable=True,
-                details={
-                    "reason": "executable_not_found",
-                    "preset_id": self._preset.preset_id,
-                    "executable_basename": Path(self._preset.executable).name,
-                },
-            )
-        if not os.access(resolved, os.X_OK):
+    def _candidate_list(self) -> Tuple[AcpCommandCandidate, ...]:
+        if self._preset.candidates:
+            return self._preset.candidates
+        return (
+            AcpCommandCandidate(
+                executable=self._preset.executable,
+                acp_args=tuple(self._preset.acp_args),
+                fallback_acp_args=tuple(self._preset.fallback_acp_args),
+            ),
+        )
+
+    @staticmethod
+    def _locate_executable(name: str) -> Optional[str]:
+        found = shutil.which(name)
+        if found or name != "agy":
+            return found
+        extra_dirs: List[str] = []
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            extra_dirs.append(str(Path(local_app_data) / "agy" / "bin"))
+        extra_dirs.append(str(Path.home() / ".local" / "bin"))
+        current_path = os.environ.get("PATH", "")
+        augmented_path = os.pathsep.join([p for p in [current_path, *extra_dirs] if p])
+        return shutil.which(name, path=augmented_path)
+
+    def _resolve_executable(self) -> Tuple[str, AcpCommandCandidate, Dict[str, str]]:
+        candidates = self._candidate_list()
+        for candidate in candidates:
+            tokens = [candidate.executable, *candidate.acp_args, *candidate.fallback_acp_args]
+            unsafe = _first_unsafe_token(tokens)
+            if unsafe:
+                raise self._error(
+                    GenerationErrorCode.UNSAFE_CONFIG,
+                    stage="configuration",
+                    retryable=False,
+                    fallbackable=False,
+                    details={"reason": "shell_metachar", "token_preview": unsafe},
+                )
+
+        first_not_executable: Optional[Tuple[str, AcpCommandCandidate]] = None
+        for candidate in candidates:
+            resolved = self._locate_executable(candidate.executable)
+            if not resolved:
+                continue
+            if not os.access(resolved, os.X_OK):
+                if first_not_executable is None:
+                    first_not_executable = (resolved, candidate)
+                continue
+            return resolved, candidate, _executable_summary(resolved)
+
+        if first_not_executable is not None:
+            resolved, _cand = first_not_executable
             raise self._error(
                 GenerationErrorCode.COMMAND_NOT_EXECUTABLE,
                 stage="configuration",
@@ -1099,7 +1189,19 @@ class AcpGenerationBackend(GenerationBackend):
                     "executable": _executable_summary(resolved),
                 },
             )
-        return resolved, _executable_summary(resolved)
+
+        raise self._error(
+            GenerationErrorCode.COMMAND_NOT_FOUND,
+            stage="configuration",
+            retryable=False,
+            fallbackable=True,
+            details={
+                "reason": "executable_not_found",
+                "preset_id": self._preset.preset_id,
+                "executable_basename": Path(self._preset.executable).name,
+                "accepted_executables": [Path(c.executable).name for c in candidates],
+            },
+        )
 
     def _get_configured_model(self) -> str:
         if not self._preset.model_config_field:

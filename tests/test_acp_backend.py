@@ -227,6 +227,75 @@ for raw in sys.stdin:
     assert result.model == "gemini_acp/gemini-4-carbon"
 
 
+def test_acp_supports_dual_agy_models_and_config_options_payload(tmp_path) -> None:
+    server = """
+import json, sys
+
+chosen = ""
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    req_id = msg.get("id")
+    method = msg.get("method")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": 1}}) + "\\n")
+        sys.stdout.flush()
+    elif method == "session/new":
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "sessionId": "sess-agy-dual",
+                "models": {
+                    "currentModelId": "gemini-4-neon-high",
+                    "availableModels": [
+                        {"modelId": "gemini-4-carbon-high", "name": "Gemini 4 Carbon (High)"},
+                        {"modelId": "gemini-4-carbon-medium", "name": "Gemini 4 Carbon (Medium)"},
+                    ],
+                },
+                "configOptions": [
+                    {
+                        "id": "model",
+                        "category": "model",
+                        "currentValue": "gemini-4-neon",
+                        "options": [
+                            {"value": "gemini-4-carbon", "name": "Gemini 4 Carbon"},
+                        ],
+                    }
+                ],
+            },
+        }) + "\\n")
+        sys.stdout.flush()
+    elif method == "session/set_model":
+        chosen = f"set_model:{params['modelId']}"
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {}}) + "\\n")
+        sys.stdout.flush()
+    elif method == "session/set_config_option":
+        chosen = f"set_config_option:{params['value']}"
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {}}) + "\\n")
+        sys.stdout.flush()
+    elif method == "session/prompt":
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": "sess-agy-dual",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": chosen},
+                },
+            },
+        }) + "\\n")
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}}) + "\\n")
+        sys.stdout.flush()
+"""
+    effort_backend = _make_acp_backend(tmp_path, server, gemini_acp_model="gemini-4-carbon-high")
+    assert effort_backend.generate("ping", {}).text == "set_model:gemini-4-carbon-high"
+
+    base_backend = _make_acp_backend(tmp_path, server, gemini_acp_model="gemini-4-carbon")
+    assert base_backend.generate("ping", {}).text == "set_config_option:gemini-4-carbon"
+
+
 def test_acp_rejects_unavailable_explicit_model_without_silent_downgrade(tmp_path) -> None:
     server = """
 import json, sys
