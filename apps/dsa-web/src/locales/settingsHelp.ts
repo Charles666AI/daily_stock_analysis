@@ -39,7 +39,7 @@ const settingsHelpZhCN: SettingsHelpMap = {
     usage: '通常保持“默认模型配置”。只有在本机已安装并登录对应 CLI，且你信任它处理分析内容时，才选择本地 CLI 生成方式（实验）。',
     valueNotes: [
       '本地 CLI 生成方式是本机启动的命令行程序，不等于离线模型；背后的服务可能处理股票代码、新闻、持仓上下文、分析请求和报告草稿。',
-      'Docker、云服务器、CI 不天然拥有你本机的登录状态；DSA 不读取 Codex/Claude/OpenCode 登录凭据文件，但对应 CLI 自己可能使用它的登录状态。',
+      'Docker、云服务器、CI 不天然拥有你本机的登录状态；DSA 不读取 Codex/Claude/OpenCode/Gemini CLI 登录凭据文件，但对应 CLI 自己可能使用它的登录状态。',
     ],
     impact: ['影响普通分析、大盘复盘和文本生成入口，不改变问股助手的工具执行规则。'],
     notes: [
@@ -75,6 +75,18 @@ const settingsHelpZhCN: SettingsHelpMap = {
     ],
     impact: ['影响普通分析、大盘复盘和文本生成的 OpenCode CLI 调用，不影响问股助手。'],
     examples: ['OPENCODE_CLI_MODEL=provider/model'],
+  },
+  'settings.ai_model.GEMINI_ACP_MODEL': {
+    title: 'Gemini ACP 模型',
+    showFieldKey: true,
+    summary: '可选：指定 DSA 通过 ACP 会话请求 Gemini CLI 使用的模型 ID。',
+    usage: '仅在“分析生成方式”选择 Gemini CLI ACP 时生效。留空时使用你本机 Gemini CLI 的默认模型配置。',
+    valueNotes: [
+      '认证和订阅模型可用性由你本机的 Gemini CLI 登录状态负责；若配置模型不在 ACP 返回的可选模型列表中，DSA 会明确报错而不会静默降级。',
+      '不能包含空白或 shell 元字符。',
+    ],
+    impact: ['影响普通分析、大盘复盘和文本生成的 Gemini CLI ACP 调用，不影响问股助手。'],
+    examples: ['GEMINI_ACP_MODEL=gemini-4-carbon'],
   },
   'settings.ai_model.GENERATION_BACKEND_TIMEOUT_SECONDS': {
     title: '生成超时（秒）',
@@ -1406,7 +1418,7 @@ const settingsHelpEnUS: SettingsHelpMap = {
     usage: 'Usually keep Default model settings. Choose a local CLI backend only when the corresponding CLI is installed and logged in on this machine and you trust it to handle analysis content.',
     valueNotes: [
       'Local CLI backends are local command-line programs, not offline models. The service behind them may process stock symbols, news, position context, analysis requests, and report drafts.',
-      'Docker, cloud servers, and CI do not automatically have your local login state. DSA does not read Codex/Claude/OpenCode credential files, but the corresponding CLI itself may use its login state.',
+      'Docker, cloud servers, and CI do not automatically have your local login state. DSA does not read Codex/Claude/OpenCode/Gemini CLI credential files, but the corresponding CLI itself may use its login state.',
     ],
     impact: ['Affects regular analysis, market review, and text generation entry points. It does not change how the ask-stock assistant runs tools.'],
     notes: [
@@ -1442,6 +1454,18 @@ const settingsHelpEnUS: SettingsHelpMap = {
     ],
     impact: ['Affects regular analysis, market review, and text generation through OpenCode CLI. It does not affect the ask-stock assistant.'],
     examples: ['OPENCODE_CLI_MODEL=provider/model'],
+  },
+  'settings.ai_model.GEMINI_ACP_MODEL': {
+    title: 'Gemini ACP Model',
+    showFieldKey: true,
+    summary: 'Optional model ID requested over the ACP session when running Gemini CLI.',
+    usage: 'Only applies when Analysis Generation Method is Gemini CLI ACP. Leave it empty to use your local Gemini CLI default model.',
+    valueNotes: [
+      'Authentication and subscription model availability are handled by your local Gemini CLI login state. If an explicit model is not listed by the ACP session, DSA fails explicitly rather than silently downgrading.',
+      'Must not contain whitespace or shell metacharacters.',
+    ],
+    impact: ['Affects regular analysis, market review, and text generation through Gemini CLI ACP. It does not affect the ask-stock assistant.'],
+    examples: ['GEMINI_ACP_MODEL=gemini-4-carbon'],
   },
   'settings.ai_model.GENERATION_BACKEND_TIMEOUT_SECONDS': {
     title: 'Generation Timeout (Seconds)',

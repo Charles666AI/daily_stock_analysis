@@ -161,12 +161,14 @@ VISION_PROVIDER_PRIORITY=gemini,anthropic,openai
 
 ---
 
-## 5. Local CLI Generation Backends (Experimental / Opt-in)
+## 5. Local CLI / ACP Generation Backends (Experimental / Opt-in)
 
-Regular analysis and market review default to the built-in native HTTPX transport (`GENERATION_BACKEND=litellm`). You may explicitly opt into `codex_cli`, `claude_code_cli`, or `opencode_cli` (`OPENCODE_CLI_MODEL` is optional):
+Regular analysis and market review default to the built-in native HTTPX transport (`GENERATION_BACKEND=litellm`). You may explicitly opt into `codex_cli`, `claude_code_cli`, `opencode_cli` (`OPENCODE_CLI_MODEL` is optional), or `gemini_acp` (spawns `gemini --acp` over standard JSON-RPC 2.0 ACP sessions; `GEMINI_ACP_MODEL` is optional):
 
 ```env
-GENERATION_BACKEND=litellm                  # optional: codex_cli | claude_code_cli | opencode_cli
+GENERATION_BACKEND=litellm                  # optional: codex_cli | claude_code_cli | opencode_cli | gemini_acp
+# OPENCODE_CLI_MODEL=provider/model         # optional override for opencode_cli
+# GEMINI_ACP_MODEL=gemini-4-carbon          # optional override for gemini_acp (fails explicitly if unavailable)
 GENERATION_FALLBACK_BACKEND=litellm         # blank locally disables fallback; in Actions set equal to primary
 GENERATION_BACKEND_TIMEOUT_SECONDS=300
 GENERATION_BACKEND_MAX_OUTPUT_BYTES=1048576

@@ -1,10 +1,14 @@
 """LLM runtime helpers."""
 
+from src.llm.acp_backend import AcpGenerationBackend
 from src.llm.backend_registry import (
+    ACP_GENERATION_BACKEND_IDS,
     AGENT_CAPABLE_BACKEND_IDS,
     AUTO_AGENT_BACKEND_ID,
     CLAUDE_CODE_CLI_BACKEND_ID,
     CODEX_CLI_BACKEND_ID,
+    EXEC_CLI_GENERATION_BACKEND_IDS,
+    GEMINI_ACP_BACKEND_ID,
     GENERATION_ONLY_BACKEND_IDS,
     LOCAL_CLI_GENERATION_BACKEND_IDS,
     LITELLM_BACKEND_ID,
@@ -81,13 +85,17 @@ from src.llm.transport import (
 )
 
 __all__ = [
+    "ACP_GENERATION_BACKEND_IDS",
     "AUTO_AGENT_BACKEND_ID",
     "AGENT_CAPABLE_BACKEND_IDS",
+    "AcpGenerationBackend",
     "CANONICAL_LITELLM_PROVIDERS",
     "CLAUDE_CODE_CLI_BACKEND_ID",
     "CODEX_CLI_BACKEND_ID",
     "DeploymentSpec",
+    "EXEC_CLI_GENERATION_BACKEND_IDS",
     "FALLBACK_ONLY_PROVIDERS",
+    "GEMINI_ACP_BACKEND_ID",
     "GENERATION_ONLY_BACKEND_IDS",
     "GenerationBackend",
     "GenerationCapabilities",

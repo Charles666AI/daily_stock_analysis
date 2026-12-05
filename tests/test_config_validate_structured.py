@@ -261,6 +261,34 @@ class TestValidateStructuredLLM:
             error = next(i for i in issues if i.field == "OPENCODE_CLI_MODEL")
             assert error.severity == "error"
 
+    def test_gemini_acp_generation_backend_accepts_safe_model_without_litellm_keys(self):
+        cfg = _make_config(
+            generation_backend="gemini_acp",
+            gemini_acp_model="gemini-4-carbon",
+            llm_model_list=[],
+            litellm_model="",
+            gemini_api_keys=[],
+            anthropic_api_keys=[],
+            openai_api_keys=[],
+            deepseek_api_keys=[],
+        )
+
+        issues = cfg.validate_structured()
+
+        assert not [i for i in issues if i.severity == "error"]
+
+    def test_gemini_acp_generation_backend_rejects_unsafe_model_token(self):
+        for model in ("gemini-4-carbon;rm", "gemini/$MODEL", "gemini 4 carbon"):
+            cfg = _make_config(
+                generation_backend="gemini_acp",
+                gemini_acp_model=model,
+            )
+
+            issues = cfg.validate_structured()
+
+            error = next(i for i in issues if i.field == "GEMINI_ACP_MODEL")
+            assert error.severity == "error"
+
     def test_unknown_generation_fallback_backend_is_structured_config_error(self):
         cfg = _make_config(generation_fallback_backend="claude_code")
 

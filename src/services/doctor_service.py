@@ -14,15 +14,12 @@ from src.config import (
     get_configured_llm_models,
 )
 from src.core.config_registry import _is_sensitive_key, get_field_definition
+from src.llm.backend_factory import create_generation_backend
 from src.llm.backend_registry import (
     LOCAL_CLI_GENERATION_BACKEND_IDS,
     SUPPORTED_GENERATION_BACKENDS,
 )
-from src.llm.local_cli_backend import (
-    LocalCliGenerationBackend,
-    redact_diagnostic_text,
-    resolve_local_cli_preset,
-)
+from src.llm.local_cli_backend import redact_diagnostic_text
 from src.llm.native_resolve import check_deployment_auth_readiness, resolve_deployment
 from src.llm.native_types import Unsupported
 from src.llm.transport import resolve_llm_transport_mode
@@ -190,6 +187,7 @@ _LLM_ISSUE_FIELDS = frozenset({
     "AGENT_GENERATION_BACKEND",
     "AGENT_BACKEND",
     "OPENCODE_CLI_MODEL",
+    "GEMINI_ACP_MODEL",
 })
 
 
@@ -430,12 +428,9 @@ def run_doctor_diagnostics(config: Config) -> Dict[str, Any]:
 
     if generation_backend_raw in LOCAL_CLI_GENERATION_BACKEND_IDS:
         try:
-            backend = LocalCliGenerationBackend(
-                config,
-                preset_id=generation_backend_raw,
-                preset=resolve_local_cli_preset(generation_backend_raw),
-            )
-            backend_error = backend.get_config_error()
+            backend = create_generation_backend(generation_backend_raw, config=config)
+            get_config_error = getattr(backend, "get_config_error", None)
+            backend_error = get_config_error() if callable(get_config_error) else None
         except Exception as exc:
             backend_error = exc
         if backend_error:

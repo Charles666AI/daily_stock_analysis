@@ -6,8 +6,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src.llm.acp_backend import AcpGenerationBackend  # noqa: E402
 from src.llm.backend_registry import (  # noqa: E402
+    ACP_GENERATION_BACKEND_IDS,
     AGENT_CAPABLE_BACKEND_IDS,
+    EXEC_CLI_GENERATION_BACKEND_IDS,
     GENERATION_ONLY_BACKEND_IDS,
     LITELLM_BACKEND_ID,
     LOCAL_CLI_GENERATION_BACKEND_IDS,
@@ -184,13 +187,20 @@ def test_generation_backend_factory_dispatches_litellm_and_local_cli_backends() 
     )
 
     assert isinstance(litellm_backend, LiteLLMGenerationBackend)
-    for backend_id in sorted(LOCAL_CLI_GENERATION_BACKEND_IDS):
+    for backend_id in sorted(EXEC_CLI_GENERATION_BACKEND_IDS):
         local_backend = create_generation_backend(
             backend_id,
             config=_config(generation_backend=backend_id),
         )
         assert isinstance(local_backend, LocalCliGenerationBackend)
         assert local_backend.preset_id == backend_id
+    for backend_id in sorted(ACP_GENERATION_BACKEND_IDS):
+        acp_backend = create_generation_backend(
+            backend_id,
+            config=_config(generation_backend=backend_id),
+        )
+        assert isinstance(acp_backend, AcpGenerationBackend)
+        assert acp_backend.preset_id == backend_id
 
 
 def test_resolvers_default_to_litellm_and_self_fallback_is_noop() -> None:
@@ -254,6 +264,7 @@ def test_unknown_generation_backend_raises_structured_config_error() -> None:
     assert error.details["supported_backends"] == [
         "claude_code_cli",
         "codex_cli",
+        "gemini_acp",
         "litellm",
         "opencode_cli",
     ]
@@ -277,6 +288,13 @@ def test_opencode_cli_is_supported_generation_backend() -> None:
     config = _config(generation_backend="opencode_cli", generation_fallback_backend="litellm")
 
     assert resolve_generation_backend_id(config) == "opencode_cli"
+    assert resolve_generation_fallback_backend_id(config) == "litellm"
+
+
+def test_gemini_acp_is_supported_generation_backend() -> None:
+    config = _config(generation_backend="gemini_acp", generation_fallback_backend="litellm")
+
+    assert resolve_generation_backend_id(config) == "gemini_acp"
     assert resolve_generation_fallback_backend_id(config) == "litellm"
 
 
@@ -310,6 +328,7 @@ def test_unknown_agent_backend_raises_structured_config_error() -> None:
         "auto",
         "claude_code_cli",
         "codex_cli",
+        "gemini_acp",
         "litellm",
         "opencode_cli",
     ]

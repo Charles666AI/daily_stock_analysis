@@ -84,6 +84,7 @@ const fieldTitleMap: Record<string, string> = {
   GENERATION_BACKEND: '分析生成方式',
   GENERATION_FALLBACK_BACKEND: '备用生成方式',
   OPENCODE_CLI_MODEL: 'OpenCode CLI 模型',
+  GEMINI_ACP_MODEL: 'Gemini ACP 模型',
   GENERATION_BACKEND_TIMEOUT_SECONDS: '生成超时（秒）',
   GENERATION_BACKEND_MAX_OUTPUT_BYTES: '最大输出大小（字节）',
   GENERATION_BACKEND_MAX_CONCURRENCY: '模型生成最大并发',
@@ -263,6 +264,7 @@ const fieldDescriptionMap: Record<string, string> = {
   GENERATION_BACKEND: '用于个股分析、大盘复盘和普通文本生成。本地 CLI 生成方式需要本机已安装并登录对应 CLI，仍可能调用对应云服务，不是离线模型。',
   GENERATION_FALLBACK_BACKEND: '本地 CLI 生成失败后的处理方式：禁用表示直接报错，默认模型配置表示再尝试普通模型。',
   OPENCODE_CLI_MODEL: 'OpenCode CLI 的可选模型覆盖；留空时使用本机 OpenCode 默认模型。认证和模型可用性由本机 OpenCode 配置负责。',
+  GEMINI_ACP_MODEL: 'Gemini CLI ACP 的可选模型覆盖（如 gemini-4-carbon）；留空时使用本机 Gemini CLI 默认模型，认证和订阅可用性由本机 Gemini CLI 登录态负责。',
   GENERATION_BACKEND_TIMEOUT_SECONDS: '单次生成最多等待多少秒，默认 300；主要用于本地 CLI 这类命令行方式。',
   GENERATION_BACKEND_MAX_OUTPUT_BYTES: '单次本地命令行生成可读取的输出大小上限，默认 1048576 字节。',
   GENERATION_BACKEND_MAX_CONCURRENCY: '同时允许多少个模型生成任务运行，默认 1；使用默认模型配置时不改变分析任务线程数。',
@@ -443,6 +445,7 @@ const fieldOptionLabelMap: Record<string, Record<string, string>> = {
     codex_cli: 'Codex CLI（实验）',
     claude_code_cli: 'Claude Code CLI（实验）',
     opencode_cli: 'OpenCode CLI（实验）',
+    gemini_acp: 'Gemini CLI ACP（实验）',
   },
   GENERATION_FALLBACK_BACKEND: {
     '': '禁用',
@@ -526,6 +529,7 @@ const fieldOptionLabelMapEn: Record<string, Record<string, string>> = {
     codex_cli: 'Codex CLI (experimental)',
     claude_code_cli: 'Claude Code CLI (experimental)',
     opencode_cli: 'OpenCode CLI (experimental)',
+    gemini_acp: 'Gemini CLI ACP (experimental)',
   },
   GENERATION_FALLBACK_BACKEND: {
     '': 'Disabled',

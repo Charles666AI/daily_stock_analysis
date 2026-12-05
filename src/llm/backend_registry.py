@@ -12,13 +12,18 @@ LITELLM_BACKEND_ID = "litellm"
 CODEX_CLI_BACKEND_ID = "codex_cli"
 CLAUDE_CODE_CLI_BACKEND_ID = "claude_code_cli"
 OPENCODE_CLI_BACKEND_ID = "opencode_cli"
+GEMINI_ACP_BACKEND_ID = "gemini_acp"
 AUTO_AGENT_BACKEND_ID = "auto"
 
-LOCAL_CLI_GENERATION_BACKEND_IDS = frozenset({
+EXEC_CLI_GENERATION_BACKEND_IDS = frozenset({
     CODEX_CLI_BACKEND_ID,
     CLAUDE_CODE_CLI_BACKEND_ID,
     OPENCODE_CLI_BACKEND_ID,
 })
+ACP_GENERATION_BACKEND_IDS = frozenset({
+    GEMINI_ACP_BACKEND_ID,
+})
+LOCAL_CLI_GENERATION_BACKEND_IDS = EXEC_CLI_GENERATION_BACKEND_IDS | ACP_GENERATION_BACKEND_IDS
 AGENT_CAPABLE_BACKEND_IDS = frozenset({LITELLM_BACKEND_ID})
 # Phase 4 local CLI backends are generation-only today. Keep this derived so a
 # future agent-capable local backend does not remain classified as generation-only.

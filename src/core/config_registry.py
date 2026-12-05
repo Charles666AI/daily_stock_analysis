@@ -137,8 +137,17 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
             {"label": "Codex CLI (experimental)", "value": "codex_cli"},
             {"label": "Claude Code CLI (experimental)", "value": "claude_code_cli"},
             {"label": "OpenCode CLI (experimental)", "value": "opencode_cli"},
+            {"label": "Gemini CLI ACP (experimental)", "value": "gemini_acp"},
         ],
-        "validation": {"enum": ["litellm", "codex_cli", "claude_code_cli", "opencode_cli"]},
+        "validation": {
+            "enum": [
+                "litellm",
+                "codex_cli",
+                "claude_code_cli",
+                "opencode_cli",
+                "gemini_acp",
+            ]
+        },
         "display_order": 0,
         "help_key": "settings.ai_model.GENERATION_BACKEND",
         "examples": [
@@ -146,6 +155,7 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
             "GENERATION_BACKEND=codex_cli",
             "GENERATION_BACKEND=claude_code_cli",
             "GENERATION_BACKEND=opencode_cli",
+            "GENERATION_BACKEND=gemini_acp",
         ],
         "docs": [
             {
@@ -172,6 +182,31 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "examples": [
             "OPENCODE_CLI_MODEL=provider/model",
             "OPENCODE_CLI_MODEL=opencode/model-name",
+        ],
+        "docs": [
+            {
+                "label": "LLM 配置指南",
+                "href": "https://github.com/ZhuLinsen/daily_stock_analysis/blob/main/docs/LLM_CONFIG_GUIDE.md",
+            },
+        ],
+        "warning_codes": [],
+    },
+    "GEMINI_ACP_MODEL": {
+        "title": "Gemini ACP Model",
+        "description": "Optional model override requested over ACP when GENERATION_BACKEND=gemini_acp. Leave empty to use Gemini CLI's default model.",
+        "category": "ai_model",
+        "data_type": "string",
+        "ui_control": "text",
+        "is_sensitive": False,
+        "is_required": False,
+        "is_editable": True,
+        "default_value": "",
+        "placeholder": "optional model id (e.g. gemini-4-carbon)",
+        "validation": {"pattern": r"^$|^[^\s|<>;`$]+$"},
+        "display_order": 1,
+        "help_key": "settings.ai_model.GEMINI_ACP_MODEL",
+        "examples": [
+            "GEMINI_ACP_MODEL=gemini-4-carbon",
         ],
         "docs": [
             {

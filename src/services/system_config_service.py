@@ -78,6 +78,7 @@ from src.notification_sender.custom_webhook_sender import (
     redact_unquoted_credentials,
 )
 from src.llm.errors import call_litellm_with_param_recovery
+from src.llm.backend_factory import get_local_backend_metadata
 from src.llm.backend_registry import (
     AUTO_AGENT_BACKEND_ID,
     CODEX_CLI_BACKEND_ID,
@@ -87,7 +88,6 @@ from src.llm.backend_registry import (
     normalize_backend_id,
 )
 from src.llm.generation_params import apply_litellm_generation_params
-from src.llm.local_cli_backend import resolve_local_cli_preset
 from src.llm.native_types import (
     NativeAPIError,
     NativeTimeoutError,
@@ -209,6 +209,7 @@ class SystemConfigService:
         "GENERATION_BACKEND_MAX_CONCURRENCY",
         "LOCAL_CLI_BACKEND_MAX_CONCURRENCY",
         "OPENCODE_CLI_MODEL",
+        "GEMINI_ACP_MODEL",
         "LITELLM_CONFIG",
         "LITELLM_MODEL",
         "LITELLM_FALLBACK_MODELS",
@@ -4530,7 +4531,7 @@ class SystemConfigService:
             default=LITELLM_BACKEND_ID,
         )
         if generation_backend in LOCAL_CLI_GENERATION_BACKEND_IDS:
-            preset = resolve_local_cli_preset(generation_backend)
+            preset = get_local_backend_metadata(generation_backend)
             if shutil.which(preset.executable):
                 return self._setup_check(
                     "llm_primary",

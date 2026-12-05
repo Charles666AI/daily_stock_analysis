@@ -30,7 +30,10 @@ from src.config import (
     resolve_llm_channel_names,
     resolve_llm_channel_protocol,
 )
+from src.llm.acp_backend import AcpGenerationBackend
+from src.llm.backend_factory import create_generation_backend
 from src.llm.backend_registry import (
+    ACP_GENERATION_BACKEND_IDS,
     LOCAL_CLI_GENERATION_BACKEND_IDS,
     LITELLM_BACKEND_ID,
     SUPPORTED_GENERATION_BACKENDS,
@@ -58,7 +61,6 @@ from src.llm.local_cli_backend import (
     LocalCliGenerationBackend,
     effective_local_cli_concurrency,
     redact_diagnostic_text,
-    resolve_local_cli_preset,
 )
 
 HealthStatus = str
@@ -501,8 +503,9 @@ class GenerationBackendStatusService:
         if numeric_error is not None:
             return numeric_error
         if backend_id in LOCAL_CLI_GENERATION_BACKEND_IDS:
-            preset = resolve_local_cli_preset(backend_id)
-            return LocalCliGenerationBackend(config, preset_id=backend_id, preset=preset).get_config_error()
+            backend = create_generation_backend(backend_id, config=config)
+            get_config_error = getattr(backend, "get_config_error", None)
+            return get_config_error() if callable(get_config_error) else None
         if backend_id == LITELLM_BACKEND_ID:
             validation_error = self._validation_issue_error(backend_id)
             if validation_error is not None:
@@ -660,6 +663,8 @@ class GenerationBackendStatusService:
 
     @staticmethod
     def _capabilities_for_backend(backend_id: str) -> GenerationCapabilities:
+        if backend_id in ACP_GENERATION_BACKEND_IDS:
+            return AcpGenerationBackend.capabilities
         if backend_id in LOCAL_CLI_GENERATION_BACKEND_IDS:
             return LocalCliGenerationBackend.capabilities
         return GenerationCapabilities(
@@ -716,6 +721,7 @@ class GenerationBackendStatusService:
                 _LOCAL_CLI_NUMERIC_SPECS[3],
             ),
             opencode_cli_model=(self._effective_map.get("OPENCODE_CLI_MODEL") or "").strip(),
+            gemini_acp_model=(self._effective_map.get("GEMINI_ACP_MODEL") or "").strip(),
             litellm_model=litellm_model,
             llm_model_list=model_list,
         )
@@ -742,6 +748,7 @@ class GenerationBackendStatusService:
             generation_backend_max_concurrency=config.generation_backend_max_concurrency,
             local_cli_backend_max_concurrency=config.local_cli_backend_max_concurrency,
             opencode_cli_model=config.opencode_cli_model,
+            gemini_acp_model=config.gemini_acp_model,
             litellm_model=config.litellm_model,
             litellm_fallback_models=self._split_csv(self._effective_map.get("LITELLM_FALLBACK_MODELS") or ""),
             llm_model_list=config.llm_model_list,

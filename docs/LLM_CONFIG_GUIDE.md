@@ -161,12 +161,14 @@ VISION_PROVIDER_PRIORITY=gemini,anthropic,openai
 
 ---
 
-## 5. 本地 CLI 生成后端（实验性 / Opt-in）
+## 5. 本地 CLI / ACP 生成后端（实验性 / Opt-in）
 
-普通分析与大盘复盘默认使用内置原生 HTTPX 传输（`GENERATION_BACKEND=litellm`）。如需显式启用本机 CLI 后端，可选择 `codex_cli`、`claude_code_cli` 或 `opencode_cli`（`OPENCODE_CLI_MODEL` 为可选覆盖）：
+普通分析与大盘复盘默认使用内置原生 HTTPX 传输（`GENERATION_BACKEND=litellm`）。如需显式启用本机 CLI / ACP 后端，可选择 `codex_cli`、`claude_code_cli`、`opencode_cli`（`OPENCODE_CLI_MODEL` 为可选覆盖）或 `gemini_acp`（拉起 `gemini --acp` 走标准 JSON-RPC 2.0 ACP 会话，`GEMINI_ACP_MODEL` 为可选覆盖）：
 
 ```env
-GENERATION_BACKEND=litellm                  # 可选：codex_cli | claude_code_cli | opencode_cli
+GENERATION_BACKEND=litellm                  # 可选：codex_cli | claude_code_cli | opencode_cli | gemini_acp
+# OPENCODE_CLI_MODEL=provider/model         # 仅 opencode_cli 可选覆盖
+# GEMINI_ACP_MODEL=gemini-4-carbon          # 仅 gemini_acp 可选覆盖（不在 ACP 可用列表时显式报错不静默降级）
 GENERATION_FALLBACK_BACKEND=litellm         # 本地留空禁用 fallback；Actions 禁用可设为与主后端同名
 GENERATION_BACKEND_TIMEOUT_SECONDS=300
 GENERATION_BACKEND_MAX_OUTPUT_BYTES=1048576
