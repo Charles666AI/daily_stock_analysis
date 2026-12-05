@@ -30,6 +30,8 @@ jobs:
   pre-release-gate:
     name: Pre-release Gate & Release Notes
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     outputs:
       release_tag: ${{ steps.release_ref.outputs.release_tag }}
       version: ${{ steps.release_ref.outputs.version }}

@@ -138,6 +138,35 @@ def test_publish_uses_generated_notes_without_a_handwritten_version(monkeypatch,
     assert "old item" not in body and "See the changelog" not in body
 
 
+def test_publish_falls_back_to_git_metadata_on_fork_without_merged_prs(monkeypatch, tmp_path):
+    module = _load_release_notes_module()
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text("## [Unreleased]\n", encoding="utf-8")
+    monkeypatch.setattr(module, "CHANGELOG", changelog)
+
+    def fake_run_git(*args):
+        if args[0] == "tag" and "--merged" in args:
+            return "v3.36.0\n"
+        if args[:3] == ("tag", "-l", "--format=%(contents)"):
+            return "Add native Gemini ACP generation backend\n"
+        if args[:2] == ("log", "--format=%s"):
+            return "feat: add native Gemini ACP generation backend\n"
+        if args[:2] == ("log", "--format=%an <%ae>"):
+            return "Charles666AI <charles@users.noreply.github.com>\n"
+        return ""
+
+    monkeypatch.setattr(module, "_run_git", fake_run_git)
+
+    def fail_generate(*_args, **_kwargs):
+        raise module.subprocess.CalledProcessError(1, ["gh", "api"])
+
+    monkeypatch.setattr(module.subprocess, "check_output", fail_generate)
+    body = module.build("v3.36.0")
+    assert "## v3.36.0" in body
+    assert "Add native Gemini ACP generation backend" in body
+    assert "* feat: add native Gemini ACP generation backend" in body
+
+
 def test_first_release_has_no_previous_tag(monkeypatch):
     module = _load_release_notes_module()
     monkeypatch.setattr(module, "_run_git", lambda *args: "v2.0.0\nv1.0.0\nv0.9.0-beta")

@@ -73,14 +73,24 @@ def _previous_tag(tag: str) -> str:
     return ""
 
 
+def _bounded_rev_range(previous_tag: str, tag: str) -> str:
+    if previous_tag:
+        return f"{previous_tag}..{tag}"
+    try:
+        _run_git("rev-parse", "--verify", f"{tag}~20")
+        return f"{tag}~20..{tag}"
+    except Exception:
+        return tag
+
+
 def _commit_subjects(previous_tag: str, tag: str) -> list[str]:
-    rev_range = f"{previous_tag}..{tag}" if previous_tag else tag
+    rev_range = _bounded_rev_range(previous_tag, tag)
     output = _run_git("log", "--format=%s", rev_range)
     return [line for line in output.splitlines() if line.strip()]
 
 
 def _commit_authors(previous_tag: str, tag: str) -> list[str]:
-    rev_range = f"{previous_tag}..{tag}" if previous_tag else tag
+    rev_range = _bounded_rev_range(previous_tag, tag)
     output = _run_git("log", "--format=%an <%ae>", rev_range)
     return [line for line in output.splitlines() if line.strip()]
 
@@ -170,6 +180,21 @@ def _contributors(previous_tag: str, tag: str) -> list[str]:
     return sorted(f"@{login}" for login in logins if not login.endswith("[bot]"))
 
 
+def _fallback_release_notes(previous_tag: str, tag: str) -> str:
+    try:
+        tag_message = _run_git("tag", "-l", "--format=%(contents)", tag).strip()
+    except Exception:
+        tag_message = ""
+    subjects = _commit_subjects(previous_tag, tag)[:15]
+    lines = ["## What's Changed"]
+    if tag_message:
+        lines.extend(["", tag_message])
+    if subjects:
+        lines.append("")
+        lines.extend(f"* {subject}" for subject in subjects)
+    return "\n".join(lines).strip()
+
+
 def build(tag: str) -> str:
     previous_tag = _previous_tag(tag)
     # GitHub applies the categories and exclusions configured in .github/release.yml.
@@ -179,7 +204,13 @@ def build(tag: str) -> str:
     ]
     if previous_tag:
         args.extend(["-f", f"previous_tag_name={previous_tag}"])
-    notes = subprocess.check_output(args, cwd=ROOT, encoding="utf-8").strip()
+    try:
+        notes = subprocess.check_output(args, cwd=ROOT, encoding="utf-8").strip()
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        LOGGER.warning("GitHub generate-notes unavailable (%s); falling back to git metadata", type(exc).__name__)
+        notes = ""
+    if not notes:
+        notes = _fallback_release_notes(previous_tag, tag)
     if not notes:
         raise ValueError(f"GitHub returned empty release notes for {tag}")
 
