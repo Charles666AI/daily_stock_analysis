@@ -130,18 +130,83 @@ audit_candidate() {
   exit 1
 }
 
+bundle_nesting_depth() {
+  local p="$1"
+  local rest="${p}"
+  local depth=0
+  local seg=""
+  while [[ "${rest}" == */* ]]; do
+    seg="${rest##*/}"
+    rest="${rest%/*}"
+    case "${seg}" in
+      *.app|*.framework|*.xpc)
+        depth=$((depth + 1))
+        ;;
+    esac
+  done
+  echo "${depth}"
+}
+
+candidate_role_rank() {
+  local p="$1"
+  if [[ -d "${p}" ]]; then
+    # Bundle directories themselves are sealed last within their nesting level.
+    echo 2
+    return
+  fi
+  local parent="${p%/*}"
+  local grand="${parent%/*}"
+  local base="${p##*/}"
+  # Bundle main executables (Foo.app/Contents/MacOS/* or Foo.framework/Versions/*/Foo)
+  # trigger whole-bundle verification in Apple codesign, so sign nested Frameworks/Libraries first.
+  if [[ "${parent##*/}" == "MacOS" && "${grand##*/}" == "Contents" ]]; then
+    echo 1
+    return
+  fi
+  if [[ "${grand##*/}" == "Versions" && "${p}" == *"/${base}.framework/Versions/"*"/${base}" ]]; then
+    echo 1
+    return
+  fi
+  echo 0
+}
+
+items=()
+bdepths=()
+rranks=()
+max_bdepth=0
+
 while IFS= read -r -d '' candidate; do
   if [[ -d "${candidate}" ]]; then
-    if is_signable_bundle_dir "${candidate}"; then
-      audit_candidate "${candidate}"
+    if ! is_signable_bundle_dir "${candidate}"; then
+      continue
     fi
-  elif file -b "${candidate}" | grep -q "Mach-O"; then
-    audit_candidate "${candidate}"
+  elif ! file -b "${candidate}" | grep -q "Mach-O"; then
+    continue
+  fi
+  bdepth="$(bundle_nesting_depth "${candidate}")"
+  rrank="$(candidate_role_rank "${candidate}")"
+  idx="${#items[@]}"
+  items[idx]="${candidate}"
+  bdepths[idx]="${bdepth}"
+  rranks[idx]="${rrank}"
+  if (( bdepth > max_bdepth )); then
+    max_bdepth="${bdepth}"
   fi
 done < <(
   find "${artifact_root}" -depth \
     \( -type f -o -type d \( -name "*.app" -o -name "*.framework" -o -name "*.xpc" \) \) \
     -print0
 )
+
+total_items="${#items[@]}"
+for (( d = max_bdepth; d >= 0; d-- )); do
+  for r in 0 1 2; do
+    for (( i = 0; i < total_items; i++ )); do
+      if (( bdepths[i] == d && rranks[i] == r )); then
+        audit_candidate "${items[i]}"
+      fi
+    done
+  done
+done
 
 echo "macOS signature audit complete: mode=${mode}, checked=${checked_count}, signed=${signed_count}, resigned=${resigned_count}"

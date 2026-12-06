@@ -267,7 +267,7 @@ def _write_fake_macos_signature_tools(fake_bin: Path, sign_log: Path) -> None:
     file_tool.write_text(
         """#!/usr/bin/env bash
 case "$(basename "${@: -1}")" in
-  *.bin|*.dylib|*.so|Python|stock_analysis)
+  *.bin|*.dylib|*.so|Python|stock_analysis|"Daily Stock Analysis"|"Electron Framework")
     printf 'Mach-O 64-bit executable arm64\\n'
     ;;
   *)
@@ -420,6 +420,57 @@ def test_macos_signature_audit_normalizes_unsigned_and_invalid_inside_out(
     check_res = _run_audit("check", app_arg)
     assert check_res.returncode == 0, check_res.stderr
     assert "checked=7, signed=7, resigned=0" in check_res.stdout
+
+
+def test_macos_signature_audit_signs_frameworks_before_contents_macos_executable(
+    tmp_path: Path,
+) -> None:
+    fake_bin = tmp_path / "bin"
+    sign_log = tmp_path / "sign.log"
+    _write_fake_macos_signature_tools(fake_bin, sign_log)
+
+    app_dir = tmp_path / "Daily Stock Analysis.app"
+    # Create Contents/MacOS BEFORE Contents/Frameworks so naive filesystem order visits MacOS first
+    macos_dir = app_dir / "Contents" / "MacOS"
+    macos_dir.mkdir(parents=True)
+    (app_dir / "Contents" / "Info.plist").write_text("<plist/>", encoding="utf-8")
+    main_exe = macos_dir / "Daily Stock Analysis"
+    main_exe.write_text("unsigned", encoding="utf-8")
+
+    fw_dir = app_dir / "Contents" / "Frameworks" / "Electron Framework.framework"
+    (fw_dir / "Versions" / "A" / "Libraries").mkdir(parents=True)
+    (fw_dir / "Versions" / "A" / "Resources").mkdir(parents=True)
+    (fw_dir / "Versions" / "A" / "Resources" / "Info.plist").write_text("<plist/>", encoding="utf-8")
+    try:
+        (fw_dir / "Versions" / "Current").symlink_to("A")
+    except OSError:
+        (fw_dir / "Info.plist").write_text("<plist/>", encoding="utf-8")
+    lib_ffmpeg = fw_dir / "Versions" / "A" / "Libraries" / "libffmpeg.dylib"
+    lib_ffmpeg.write_text("unsigned", encoding="utf-8")
+    fw_main = fw_dir / "Versions" / "A" / "Electron Framework"
+    fw_main.write_text("unsigned", encoding="utf-8")
+
+    script_path = _bash_path(REPO_ROOT / "scripts" / "macos-signature-audit.sh")
+    fake_bin_arg = _bash_path(fake_bin)
+    res = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'PATH={shlex.quote(fake_bin_arg)}:"$PATH"; export PATH; '
+            f"bash {shlex.quote(script_path)} normalize {shlex.quote(_bash_path(app_dir))}",
+        ],
+        cwd=REPO_ROOT,
+        env=os.environ.copy(),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    signed_order = [line.strip() for line in sign_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert signed_order.index(_bash_path(lib_ffmpeg)) < signed_order.index(_bash_path(fw_main))
+    assert signed_order.index(_bash_path(fw_main)) < signed_order.index(_bash_path(fw_dir))
+    assert signed_order.index(_bash_path(fw_dir)) < signed_order.index(_bash_path(main_exe))
+    assert signed_order.index(_bash_path(main_exe)) < signed_order.index(_bash_path(app_dir))
 
 
 def test_macos_signature_audit_rejects_unsigned_and_invalid_in_check_mode(
