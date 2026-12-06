@@ -12,6 +12,11 @@ from src.agent.llm_adapter import LLMToolAdapter
 from src.agent.runner import run_agent_loop
 from src.agent.stock_scope import StockScope
 from src.agent.tools.registry import ToolRegistry
+from src.llm.backend_registry import (
+    GEMINI_ACP_BACKEND_ID,
+    LITELLM_BACKEND_ID,
+    resolve_agent_generation_backend_id,
+)
 
 
 AGENT_BACKEND_ERROR_CODES = frozenset(
@@ -32,7 +37,7 @@ AGENT_BACKEND_ERROR_CODES = frozenset(
         "unknown_backend_error",
     }
 )
-AGENT_BACKEND_IDS = frozenset({"auto", "litellm"})
+AGENT_BACKEND_IDS = frozenset({"auto", "litellm", "gemini_acp"})
 
 
 class AgentBackendConfigError(ValueError):
@@ -44,7 +49,7 @@ class AgentBackendConfigError(ValueError):
 
 
 def resolve_agent_backend_id(config: Any) -> str:
-    """Resolve Chat backend; ``auto`` deliberately remains LiteLLM."""
+    """Resolve Chat backend; ``auto`` inherits ``gemini_acp`` when active."""
     requested = str(getattr(config, "agent_backend", "auto") or "auto").strip().lower()
     if requested == "codex_app_server":
         raise AgentBackendConfigError("backend_removed", AGENT_BACKEND_REMOVED_MESSAGE)
@@ -53,7 +58,15 @@ def resolve_agent_backend_id(config: Any) -> str:
             "capability_unsupported",
             f"Unsupported AGENT_BACKEND: {requested}",
         )
-    return "litellm" if requested == "auto" else requested
+    if requested == "auto":
+        try:
+            resolved_gen = resolve_agent_generation_backend_id(config)
+        except Exception:
+            resolved_gen = LITELLM_BACKEND_ID
+        if resolved_gen == GEMINI_ACP_BACKEND_ID:
+            return GEMINI_ACP_BACKEND_ID
+        return LITELLM_BACKEND_ID
+    return requested
 
 
 @dataclass(frozen=True)
@@ -138,3 +151,10 @@ class LiteLLMAgentBackend(AgentBackend):
             messages=loop_result.messages,
             total_steps=loop_result.total_steps,
         )
+
+
+class AcpAgentBackend(LiteLLMAgentBackend):
+    """DSA-owned ``run_agent_loop`` backed by ``AcpGenerationBackend``."""
+
+    backend_id = GEMINI_ACP_BACKEND_ID
+    runtime_owns_loop = False

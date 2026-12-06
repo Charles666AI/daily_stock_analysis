@@ -84,6 +84,7 @@ from src.llm.backend_registry import (
     ACP_GENERATION_BACKEND_IDS,
     AUTO_AGENT_BACKEND_ID,
     CODEX_CLI_BACKEND_ID,
+    GEMINI_ACP_BACKEND_ID,
     GENERATION_ONLY_BACKEND_IDS,
     LOCAL_CLI_GENERATION_BACKEND_IDS,
     LITELLM_BACKEND_ID,
@@ -3190,6 +3191,27 @@ class SystemConfigService:
     _AGENT_ANALYSIS_KEYS = ("AGENT_MODE", "AGENT_SKILLS")
 
     @classmethod
+    def _map_uses_acp_agent_backend(cls, effective_map: Dict[str, str]) -> bool:
+        chat_backend = str(effective_map.get("AGENT_BACKEND") or "auto").strip().lower()
+        agent_gen_backend = str(
+            effective_map.get("AGENT_GENERATION_BACKEND") or "auto"
+        ).strip().lower()
+        if agent_gen_backend == GEMINI_ACP_BACKEND_ID:
+            return True
+        if agent_gen_backend != AUTO_AGENT_BACKEND_ID:
+            return False
+        if chat_backend == GEMINI_ACP_BACKEND_ID:
+            return True
+        if chat_backend != AUTO_AGENT_BACKEND_ID:
+            return False
+        gen_backend = normalize_backend_id(
+            effective_map.get("GENERATION_BACKEND"),
+            default=LITELLM_BACKEND_ID,
+        )
+        explicit_agent_model = str(effective_map.get("AGENT_LITELLM_MODEL") or "").strip()
+        return gen_backend == GEMINI_ACP_BACKEND_ID and not explicit_agent_model
+
+    @classmethod
     def _update_activates_agent_path(
         cls,
         effective_map: Dict[str, str],
@@ -3216,6 +3238,8 @@ class SystemConfigService:
         Explicit retired backend values are still rejected by field validation;
         an existing retired value does not block an unrelated partial save.
         """
+        if cls._map_uses_acp_agent_backend(effective_map):
+            return False
         if cls._update_activates_litellm_agent(effective_map, updated_keys):
             return True
         if not any(key in updated_keys for key in cls._AGENT_ANALYSIS_KEYS):
@@ -3254,6 +3278,8 @@ class SystemConfigService:
         field validation, even when this graph check is skipped.
         """
         if not any(key in updated_keys for key in cls._AGENT_LLM_ROUTE_KEYS):
+            return False
+        if cls._map_uses_acp_agent_backend(effective_map):
             return False
         chat_backend = str(effective_map.get("AGENT_BACKEND") or "auto").strip().lower()
         if chat_backend not in {"auto", "litellm"}:
@@ -4619,6 +4645,46 @@ class SystemConfigService:
                 "needs_action",
                 (f"Agent 工具调用暂不支持 {agent_backend} text-only backend。", f"Agent tool calls do not support the {agent_backend} text-only backend yet."),
                 ("请将 AGENT_GENERATION_BACKEND 设为 auto 或 litellm，并配置 LiteLLM 工具调用渠道。", "Set AGENT_GENERATION_BACKEND to auto or litellm, and configure a LiteLLM tool-calling channel."),
+            )
+
+        if self._map_uses_acp_agent_backend(effective_map):
+            acp_cfg = GenerationBackendStatusService(effective_map=effective_map).build_effective_config()
+            acp_err = AcpGenerationBackend(acp_cfg).get_config_error()
+            chat_backend_id = str(effective_map.get("AGENT_BACKEND") or "auto").strip().lower()
+            if acp_err is not None:
+                return self._setup_check(
+                    "llm_agent",
+                    ("Agent 渠道", "Agent channel"),
+                    "agent",
+                    True,
+                    "needs_action",
+                    (
+                        f"本地 ACP 订阅后端当前不可用：{acp_err.message}",
+                        f"The local ACP subscription backend is currently unavailable: {acp_err.message}",
+                    ),
+                    (
+                        "请安装并登录 Antigravity CLI (agy)，或改回默认模型渠道。",
+                        "Install and sign in to Antigravity CLI (agy), or switch back to a default model channel.",
+                    ),
+                )
+            acp_model = (effective_map.get("GEMINI_ACP_MODEL") or "").strip()
+            model_suffix_zh = f"（模型: {acp_model}）" if acp_model else ""
+            model_suffix_en = f" (model: {acp_model})" if acp_model else ""
+            acp_status = (
+                "configured"
+                if (agent_backend == GEMINI_ACP_BACKEND_ID or chat_backend_id == GEMINI_ACP_BACKEND_ID)
+                else "inherited"
+            )
+            return self._setup_check(
+                "llm_agent",
+                ("Agent 渠道", "Agent channel"),
+                "agent",
+                True,
+                acp_status,
+                (
+                    f"问股与 Agent 工具调用使用本地 ACP 订阅后端{model_suffix_zh}。",
+                    f"Ask-Stock and Agent tool calls use the local ACP subscription backend{model_suffix_en}.",
+                ),
             )
 
         agent_model_raw = (effective_map.get("AGENT_LITELLM_MODEL") or "").strip()

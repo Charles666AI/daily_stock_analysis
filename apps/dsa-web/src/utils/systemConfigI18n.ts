@@ -454,10 +454,12 @@ const fieldOptionLabelMap: Record<string, Record<string, string>> = {
   AGENT_GENERATION_BACKEND: {
     auto: '自动',
     litellm: '默认模型配置',
+    gemini_acp: 'Gemini CLI ACP（实验）',
   },
   AGENT_BACKEND: {
     auto: '自动（推荐）',
     litellm: '默认模型配置',
+    gemini_acp: 'Gemini CLI ACP（实验）',
   },
   LOG_LEVEL: {
     debug: '调试',
@@ -538,10 +540,12 @@ const fieldOptionLabelMapEn: Record<string, Record<string, string>> = {
   AGENT_GENERATION_BACKEND: {
     auto: 'Auto',
     litellm: 'Default model settings',
+    gemini_acp: 'Gemini CLI ACP (experimental)',
   },
   AGENT_BACKEND: {
     auto: 'Auto (recommended)',
     litellm: 'Default model settings',
+    gemini_acp: 'Gemini CLI ACP (experimental)',
   },
   LOG_LEVEL: {
     debug: 'Debug',

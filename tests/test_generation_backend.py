@@ -241,12 +241,30 @@ def test_explicit_litellm_resolves_for_analysis_and_agent() -> None:
     assert resolve_agent_generation_backend_id(config) == "litellm"
 
 
-@pytest.mark.parametrize("generation_backend", sorted(LOCAL_CLI_GENERATION_BACKEND_IDS))
+@pytest.mark.parametrize("generation_backend", sorted(GENERATION_ONLY_BACKEND_IDS))
 def test_agent_auto_does_not_inherit_local_generation_backend(generation_backend: str) -> None:
     config = _config(generation_backend=generation_backend, agent_generation_backend="auto")
 
     assert resolve_generation_backend_id(config) == generation_backend
     assert resolve_agent_generation_backend_id(config) == "litellm"
+
+
+def test_agent_auto_inherits_gemini_acp_unless_litellm_pinned() -> None:
+    auto_cfg = _config(generation_backend="gemini_acp", agent_generation_backend="auto")
+    assert resolve_agent_generation_backend_id(auto_cfg) == "gemini_acp"
+
+    pinned_model_cfg = _config(
+        generation_backend="gemini_acp",
+        agent_generation_backend="auto",
+        agent_litellm_model="deepseek/deepseek-chat",
+    )
+    assert resolve_agent_generation_backend_id(pinned_model_cfg) == "litellm"
+
+    pinned_backend_cfg = _config(
+        generation_backend="gemini_acp",
+        agent_generation_backend="litellm",
+    )
+    assert resolve_agent_generation_backend_id(pinned_backend_cfg) == "litellm"
 
 
 def test_unknown_generation_backend_raises_structured_config_error() -> None:
@@ -361,7 +379,7 @@ def test_llm_tool_adapter_local_agent_backend_is_not_silent_litellm_fallback(
     assert agent_backend in (response.content or "")
 
 
-@pytest.mark.parametrize("generation_backend", sorted(LOCAL_CLI_GENERATION_BACKEND_IDS))
+@pytest.mark.parametrize("generation_backend", sorted(GENERATION_ONLY_BACKEND_IDS))
 def test_agent_auto_with_local_generation_backend_returns_unsupported_when_litellm_missing(
     generation_backend: str,
 ) -> None:

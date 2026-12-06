@@ -159,6 +159,10 @@ def _resolve_candidate_credentials(
         _resolve_screening_provider,
     )
 
+    cand_lower = str(candidate_model or "").strip().lower()
+    if cand_lower == "gemini_acp" or cand_lower.startswith("gemini_acp/"):
+        return "", "", "gemini_acp", None
+
     primary_provider, primary_origin = _resolve_screening_model_target(
         primary_model,
         base_url=primary_base_url,
@@ -688,6 +692,32 @@ def _call_llm(
 
     effective_primary_model = _primary_model or model
     for candidate_model in model_chain:
+        cand_lower = str(candidate_model or "").strip().lower()
+        if cand_lower == "gemini_acp" or cand_lower.startswith("gemini_acp/"):
+            try:
+                from types import SimpleNamespace
+                from src.llm.acp_backend import AcpGenerationBackend
+
+                acp_model = (
+                    candidate_model.split("/", 1)[1].strip()
+                    if "/" in candidate_model
+                    else ""
+                )
+                acp_cfg = SimpleNamespace(
+                    generation_backend="gemini_acp",
+                    gemini_acp_model=acp_model,
+                )
+                result = AcpGenerationBackend(acp_cfg).generate(
+                    prompt,
+                    {"timeout": timeout_sec, "max_output_tokens": max_tokens},
+                    system_prompt=_RANKING_SYSTEM_INSTRUCTIONS,
+                )
+                return result.text
+            except Exception as exc:
+                last_error = exc
+                if _is_timeout_error(exc):
+                    raise
+                continue
         cand_api_key, cand_base_url, cand_key_provider, cand_key_origin = _resolve_candidate_credentials(
             candidate_model,
             primary_model=model,

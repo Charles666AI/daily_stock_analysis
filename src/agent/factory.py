@@ -638,12 +638,14 @@ def build_agent_chat_executor(config=None, skills: Optional[List[str]] = None):
         config = get_config()
 
     from src.agent.agent_backend import (
+        AcpAgentBackend,
         LiteLLMAgentBackend,
         resolve_agent_backend_id,
     )
     from src.agent.chat_executor import AgentChatExecutor
+    from src.llm.backend_registry import GEMINI_ACP_BACKEND_ID
 
-    resolve_agent_backend_id(config)
+    selected_backend = resolve_agent_backend_id(config)
     arch = str(getattr(config, "agent_arch", "single") or "single").strip().lower()
     if arch == "multi":
         return build_agent_executor(config, skills=skills)
@@ -656,7 +658,11 @@ def build_agent_chat_executor(config=None, skills: Optional[List[str]] = None):
     from src.agent.llm_adapter import LLMToolAdapter
 
     context_llm_adapter = LLMToolAdapter(config)
-    backend = LiteLLMAgentBackend(registry, context_llm_adapter)
+    backend = (
+        AcpAgentBackend(registry, context_llm_adapter)
+        if selected_backend == GEMINI_ACP_BACKEND_ID
+        else LiteLLMAgentBackend(registry, context_llm_adapter)
+    )
 
     return AgentChatExecutor(
         backend=backend,

@@ -89,6 +89,8 @@ def provider_namespace(model: Any) -> str:
     normalized = normalize_model_name(model)
     if not normalized:
         return ""
+    if normalized == "gemini_acp":
+        return "gemini_acp"
     if "/" in normalized:
         return normalized.split("/", 1)[0]
     return "openai"

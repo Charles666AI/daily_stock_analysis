@@ -30,6 +30,24 @@ def evaluate_agent_backend_config(config: Config) -> Dict[str, Any]:
             "error_code": "agent_mode_disabled",
             "message": "Agent mode is disabled",
         }
+    if selected == "gemini_acp":
+        from src.llm.acp_backend import AcpGenerationBackend
+
+        config_error = AcpGenerationBackend(config).get_config_error()
+        if config_error is not None:
+            raw_code = getattr(config_error.error_code, "value", config_error.error_code)
+            return {
+                "backend": selected,
+                "available": False,
+                "error_code": str(raw_code or "backend_not_configured"),
+                "message": config_error.message,
+            }
+        return {
+            "backend": selected,
+            "available": True,
+            "error_code": None,
+            "message": None,
+        }
     if selected == "litellm" and not config.is_agent_available():
         return {
             "backend": selected,

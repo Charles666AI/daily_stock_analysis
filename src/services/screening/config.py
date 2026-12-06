@@ -163,6 +163,8 @@ class Config:
     """Runtime configuration, loaded from env vars."""
 
     # LLM
+    generation_backend: str = "litellm"
+    gemini_acp_model: str = ""
     llm_api_key: str = ""
     llm_model: str = DEFAULT_LLM_MODEL
     llm_base_url: str = ""
@@ -260,6 +262,24 @@ class Config:
 
     def has_llm_config(self) -> bool:
         """Return whether any supported LLM configuration is present (including direct-env native providers)."""
+        model_norm = str(self.llm_model or "").strip().lower()
+        if (
+            str(self.generation_backend or "").strip().lower() == "gemini_acp"
+            or model_norm == "gemini_acp"
+            or model_norm.startswith("gemini_acp/")
+        ):
+            from types import SimpleNamespace
+            from src.llm.acp_backend import AcpGenerationBackend
+
+            acp_model = self.gemini_acp_model
+            if not acp_model and model_norm.startswith("gemini_acp/"):
+                acp_model = str(self.llm_model or "").split("/", 1)[1].strip()
+            acp_cfg = SimpleNamespace(
+                generation_backend="gemini_acp",
+                gemini_acp_model=acp_model,
+            )
+            if AcpGenerationBackend(acp_cfg).get_config_error() is None:
+                return True
         if any([
             bool(self.llm_api_key),
             bool(self.llm_base_url and self.llm_model.startswith("ollama/")),
@@ -314,6 +334,8 @@ class Config:
         )
         llm_base_url = _resolve_llm_base_url(llm_model, allow_generic_override=True)
         return cls(
+            generation_backend=(os.getenv("GENERATION_BACKEND") or "litellm").strip().lower() or "litellm",
+            gemini_acp_model=(os.getenv("GEMINI_ACP_MODEL") or "").strip(),
             llm_api_key=_resolve_llm_api_key(
                 llm_model,
                 allow_generic_override=True,
@@ -512,6 +534,9 @@ def _parse_llm_channels_env() -> list[dict[str, object]]:
 
 
 def _resolve_llm_model(channels: list[dict[str, object]]) -> str:
+    if (os.getenv("GENERATION_BACKEND") or "").strip().lower() == "gemini_acp":
+        acp_model = (os.getenv("GEMINI_ACP_MODEL") or "").strip()
+        return f"gemini_acp/{acp_model}" if acp_model else "gemini_acp"
     explicit = (
         os.getenv("LITELLM_MODEL")
         or os.getenv("LLM_MODEL")
@@ -565,6 +590,9 @@ def _resolve_screening_model_target(
     cand = str(model or "").strip()
     if not cand:
         return "", None
+    cand_lower = cand.lower()
+    if cand_lower == "gemini_acp" or cand_lower.startswith("gemini_acp/"):
+        return "gemini_acp", None
     res = resolve_deployment(
         cand,
         alias=cand,

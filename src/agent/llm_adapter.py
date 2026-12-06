@@ -47,6 +47,7 @@ from src.llm.errors import call_litellm_with_param_recovery
 from src.core.stock_execution_context import raise_if_stock_cancelled
 from src.llm.backend_registry import (
     AUTO_AGENT_BACKEND_ID,
+    GEMINI_ACP_BACKEND_ID,
     GENERATION_ONLY_BACKEND_IDS,
     LITELLM_BACKEND_ID,
     resolve_agent_generation_backend_id,
@@ -462,6 +463,8 @@ class LLMToolAdapter:
         self._router_has_merged_extra_body = False
         self._legacy_router_model_list: List[Dict[str, Any]] = []
         self._litellm_available = False
+        self._acp_available = False
+        self._acp_backend = None
         self._backend_error: Optional[GenerationError] = None
         self._generation_backend_id = ""
         self._route_resolution: AgentLiteLLMRouteResolution = AgentLiteLLMRouteResolution(False)
@@ -497,6 +500,19 @@ class LLMToolAdapter:
         except GenerationError as exc:
             self._backend_error = exc
             logger.error("Agent LLM backend configuration error: %s", exc.message)
+            return
+        if self._generation_backend_id == GEMINI_ACP_BACKEND_ID:
+            from src.llm.acp_backend import AcpGenerationBackend
+
+            acp_backend = AcpGenerationBackend(config)
+            config_error = acp_backend.get_config_error()
+            if config_error is not None:
+                self._backend_error = config_error
+                logger.error("Agent ACP backend configuration error: %s", config_error.message)
+                return
+            self._acp_backend = acp_backend
+            self._acp_available = True
+            logger.info("Agent LLM: ACP backend initialized (%s)", self._generation_backend_id)
             return
         if self._generation_backend_id != LITELLM_BACKEND_ID:
             self._backend_error = GenerationError(
@@ -681,14 +697,16 @@ class LLMToolAdapter:
 
     @property
     def is_available(self) -> bool:
-        """True if litellm is configured and at least one API key is present."""
+        """True if litellm or ACP is configured and ready."""
         if self._backend_error is not None:
             return False
-        return self._router is not None or self._litellm_available
+        return self._router is not None or self._litellm_available or self._acp_available
 
     @property
     def primary_provider(self) -> str:
-        """Provider name extracted from litellm_model prefix."""
+        """Provider name extracted from active backend or litellm_model prefix."""
+        if self._acp_available:
+            return self._generation_backend_id or GEMINI_ACP_BACKEND_ID
         model = get_effective_agent_primary_model(self._config)
         if "/" in model:
             return model.split("/")[0]
@@ -760,6 +778,14 @@ class LLMToolAdapter:
             )
             logger.error(error_msg)
             return LLMResponse(content=error_msg, provider="error")
+        if self._acp_available and self._acp_backend is not None:
+            return self._call_acp_model(
+                messages,
+                tools or [],
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=timeout,
+            )
         route_resolution = resolve_agent_litellm_route(config)
         models_to_try = route_resolution.models_to_try
         if not models_to_try:
@@ -834,6 +860,246 @@ class LLMToolAdapter:
         if "/" in model:
             return model.split("/", 1)[0]
         return "openai"
+
+    @staticmethod
+    def _build_acp_tool_protocol(tools: List[dict]) -> Tuple[str, set[str]]:
+        """Build deterministic JSON tool-dispatch instructions for ACP turns."""
+        tool_specs: List[Dict[str, Any]] = []
+        allowed_names: set[str] = set()
+        for entry in tools:
+            if not isinstance(entry, Mapping):
+                continue
+            fn = entry.get("function") if entry.get("type") == "function" else entry
+            if not isinstance(fn, Mapping):
+                continue
+            name = str(fn.get("name") or "").strip()
+            if not name:
+                continue
+            allowed_names.add(name)
+            tool_specs.append({
+                "name": name,
+                "description": str(fn.get("description") or "").strip(),
+                "parameters": fn.get("parameters") or {"type": "object", "properties": {}},
+            })
+        if not tool_specs:
+            return "", set()
+        serialized_tools = json.dumps(tool_specs, ensure_ascii=False, separators=(",", ":"))
+        protocol = (
+            "[DSA Host Tool-Calling Protocol]\n"
+            "You have access to the following host-executed stock analysis tools:\n"
+            f"<available_tools>\n{serialized_tools}\n</available_tools>\n\n"
+            "STRICT TOOL DISPATCH RULES:\n"
+            "1. Do NOT attempt to run shell commands or read local files; only request tools from <available_tools>.\n"
+            "2. When you need data from one or more tools before answering, output ONLY a single valid JSON object "
+            "with NO markdown fences and NO extra prose, using this exact schema:\n"
+            '{"_dsa_tool_calls":[{"name":"<tool_name>","arguments":{}}]}\n'
+            "3. You may batch multiple independent tool calls in the \"_dsa_tool_calls\" list.\n"
+            "4. Once sufficient <tool_result> outputs appear in the conversation (or when no tool is needed), "
+            "do NOT output \"_dsa_tool_calls\"; output ONLY the final response requested by the system/user."
+        )
+        return protocol, allowed_names
+
+    @classmethod
+    def _format_acp_conversation(
+        cls,
+        messages: List[Dict[str, Any]],
+        tools: List[dict],
+    ) -> Tuple[str, str, set[str]]:
+        """Convert multi-turn messages + tools into (system_prompt, prompt_text, allowed_tools)."""
+        system_parts: List[str] = []
+        transcript_parts: List[str] = []
+
+        for msg in messages:
+            role = str(msg.get("role") or "").strip().lower()
+            raw_content = msg.get("content")
+            text_content = (
+                raw_content
+                if isinstance(raw_content, str)
+                else ("" if raw_content is None else cls._nan_safe_dumps(raw_content))
+            )
+            if role == "system":
+                if text_content.strip():
+                    system_parts.append(text_content.strip())
+                continue
+            if role == "user":
+                transcript_parts.append(f"<user>\n{text_content}\n</user>")
+                continue
+            if role == "assistant":
+                raw_tcs = msg.get("tool_calls") or []
+                if raw_tcs:
+                    serialized_tcs = cls._nan_safe_dumps([
+                        {
+                            "id": tc.get("id", ""),
+                            "name": tc.get("name", ""),
+                            "arguments": tc.get("arguments", {}),
+                        }
+                        for tc in raw_tcs
+                        if isinstance(tc, Mapping)
+                    ])
+                    if text_content.strip():
+                        transcript_parts.append(f"<assistant>\n{text_content.strip()}\n</assistant>")
+                    transcript_parts.append(f"<assistant_tool_calls>\n{serialized_tcs}\n</assistant_tool_calls>")
+                else:
+                    transcript_parts.append(f"<assistant>\n{text_content}\n</assistant>")
+                continue
+            if role == "tool":
+                tc_id = str(msg.get("tool_call_id") or "").strip()
+                tc_name = str(msg.get("name") or "").strip()
+                attrs = f' tool_call_id="{tc_id}"' if tc_id else ""
+                if tc_name:
+                    attrs += f' name="{tc_name}"'
+                transcript_parts.append(f"<tool_result{attrs}>\n{text_content}\n</tool_result>")
+
+        tool_protocol, allowed_names = cls._build_acp_tool_protocol(tools)
+        if tool_protocol:
+            system_parts.append(tool_protocol)
+
+        if not transcript_parts:
+            prompt_text = "Respond according to the system instructions."
+        elif len(transcript_parts) == 1 and transcript_parts[0].startswith("<user>\n"):
+            # Single user message: pass cleanly without XML wrapper noise when no tool history exists
+            first_msg = next(
+                (m for m in messages if str(m.get("role") or "").strip().lower() == "user"),
+                None,
+            )
+            raw_first = first_msg.get("content") if isinstance(first_msg, Mapping) else ""
+            prompt_text = raw_first if isinstance(raw_first, str) and raw_first.strip() else transcript_parts[0]
+        else:
+            prompt_text = (
+                "Conversation history and tool execution trace:\n\n"
+                + "\n\n".join(transcript_parts)
+                + "\n\nContinue from the latest message/tool_result above."
+            )
+
+        return "\n\n".join(system_parts), prompt_text, allowed_names
+
+    @staticmethod
+    def _parse_acp_tool_calls(text: str, allowed_names: set[str]) -> List[ToolCall]:
+        """Extract validated host ToolCall objects if the ACP response requested tools."""
+        if not text or not allowed_names:
+            return []
+        stripped = text.strip()
+        candidates: List[Any] = []
+
+        # 1. Direct JSON or fenced JSON block
+        unwrapped = stripped
+        if unwrapped.startswith("```"):
+            lines = unwrapped.splitlines()
+            if len(lines) >= 3 and lines[-1].strip() == "```":
+                unwrapped = "\n".join(lines[1:-1]).strip()
+        if unwrapped.startswith("{") and unwrapped.endswith("}"):
+            try:
+                candidates.append(json.loads(unwrapped))
+            except json.JSONDecodeError:
+                pass
+
+        # 2. Scan for embedded {"_dsa_tool_calls": ...} if model added brief preamble
+        if not candidates and "_dsa_tool_calls" in stripped:
+            decoder = json.JSONDecoder()
+            marker_pos = stripped.find("_dsa_tool_calls")
+            brace_pos = stripped.rfind("{", 0, marker_pos)
+            while brace_pos != -1:
+                try:
+                    parsed_obj, _ = decoder.raw_decode(stripped[brace_pos:])
+                    candidates.append(parsed_obj)
+                    break
+                except json.JSONDecodeError:
+                    brace_pos = stripped.rfind("{", 0, brace_pos)
+
+        for obj in candidates:
+            if not isinstance(obj, Mapping):
+                continue
+            raw_list = obj.get("_dsa_tool_calls")
+            if raw_list is None and set(obj.keys()) <= {"tool_calls", "thought", "reasoning"}:
+                raw_list = obj.get("tool_calls")
+            if not isinstance(raw_list, list) or not raw_list:
+                continue
+            parsed_calls: List[ToolCall] = []
+            valid = True
+            for item in raw_list:
+                if not isinstance(item, Mapping):
+                    valid = False
+                    break
+                fn_block = item.get("function") if isinstance(item.get("function"), Mapping) else item
+                name = str(fn_block.get("name") or "").strip()
+                if name not in allowed_names:
+                    valid = False
+                    break
+                raw_args = fn_block.get("arguments", {})
+                if isinstance(raw_args, str):
+                    raw_args_str = raw_args.strip()
+                    if not raw_args_str:
+                        args_dict: Dict[str, Any] = {}
+                    else:
+                        try:
+                            loaded = json.loads(raw_args_str)
+                            args_dict = loaded if isinstance(loaded, dict) else {"raw": raw_args}
+                        except json.JSONDecodeError:
+                            args_dict = {"raw": raw_args}
+                elif isinstance(raw_args, Mapping):
+                    args_dict = dict(raw_args)
+                elif raw_args is None:
+                    args_dict = {}
+                else:
+                    valid = False
+                    break
+                tc_id = str(item.get("id") or f"call_{uuid.uuid4().hex[:12]}")
+                parsed_calls.append(ToolCall(id=tc_id, name=name, arguments=args_dict))
+            if valid and parsed_calls:
+                return parsed_calls
+        return []
+
+    def _call_acp_model(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: List[dict],
+        *,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        timeout: Optional[float] = None,
+    ) -> LLMResponse:
+        """Execute a single text or tool-enabled turn over the local ACP backend."""
+        raise_if_stock_cancelled()
+        system_prompt, prompt_text, allowed_names = self._format_acp_conversation(messages, tools)
+        gen_cfg: Dict[str, Any] = {}
+        if temperature is not None:
+            gen_cfg["temperature"] = temperature
+        if max_tokens is not None:
+            gen_cfg["max_output_tokens"] = max_tokens
+        if timeout is not None and timeout > 0:
+            gen_cfg["timeout"] = timeout
+        try:
+            result = self._acp_backend.generate(
+                prompt_text,
+                gen_cfg,
+                system_prompt=system_prompt or None,
+            )
+        except Exception as exc:
+            raise_if_stock_cancelled()
+            error_msg = f"ACP backend call failed: {exc}"
+            logger.error("Agent ACP call failed: %s", exc)
+            return LLMResponse(content=error_msg, provider="error")
+        raise_if_stock_cancelled()
+        tool_calls = self._parse_acp_tool_calls(result.text, allowed_names) if allowed_names else []
+        if tool_calls:
+            return LLMResponse(
+                content=None,
+                tool_calls=tool_calls,
+                usage=dict(result.usage or {}),
+                provider=result.provider or GEMINI_ACP_BACKEND_ID,
+                model=result.model or GEMINI_ACP_BACKEND_ID,
+                raw=result.raw,
+                finish_reason="tool_calls",
+            )
+        return LLMResponse(
+            content=result.text,
+            tool_calls=[],
+            usage=dict(result.usage or {}),
+            provider=result.provider or GEMINI_ACP_BACKEND_ID,
+            model=result.model or GEMINI_ACP_BACKEND_ID,
+            raw=result.raw,
+            finish_reason="stop",
+        )
 
     def _call_litellm_model(
         self,

@@ -382,9 +382,9 @@ class AcpGenerationBackend(GenerationBackend):
 
     capabilities = GenerationCapabilities(
         supports_json=True,
-        supports_tools=False,
+        supports_tools=True,
         supports_stream=True,
-        supports_vision=False,
+        supports_vision=True,
         supports_health_check=False,
         supports_smoke_test=False,
     )
@@ -435,16 +435,26 @@ class AcpGenerationBackend(GenerationBackend):
         stream_progress_callback: Optional[Callable[[int], None]] = None,
         response_validator: Optional[Callable[[str], None]] = None,
         audit_context: Optional[Dict[str, Any]] = None,
+        images: Optional[Sequence[Mapping[str, str]]] = None,
     ) -> GenerationResult:
         executable, active_candidate, executable_summary = self._resolve_executable()
         configured_model = self._get_configured_model()
-        timeout_seconds = min(
+        default_timeout_seconds = min(
             _positive_int(
                 getattr(self._config, "generation_backend_timeout_seconds", None),
                 DEFAULT_LOCAL_CLI_TIMEOUT_SECONDS,
             ),
             MAX_LOCAL_CLI_TIMEOUT_SECONDS,
         )
+        requested_timeout = (generation_config or {}).get("timeout") if isinstance(generation_config, Mapping) else None
+        timeout_seconds = default_timeout_seconds
+        if requested_timeout is not None:
+            try:
+                parsed_timeout = float(requested_timeout)
+                if parsed_timeout > 0:
+                    timeout_seconds = min(max(1, int(parsed_timeout + 0.999999)), MAX_LOCAL_CLI_TIMEOUT_SECONDS)
+            except (TypeError, ValueError):
+                timeout_seconds = default_timeout_seconds
         max_output_bytes = min(
             _positive_int(
                 getattr(self._config, "generation_backend_max_output_bytes", None),
@@ -453,6 +463,24 @@ class AcpGenerationBackend(GenerationBackend):
             MAX_LOCAL_CLI_OUTPUT_BYTES,
         )
         concurrency_limit = effective_local_cli_concurrency(self._config)
+
+        raw_images = images
+        if raw_images is None and isinstance(generation_config, Mapping):
+            maybe_images = generation_config.get("images")
+            if isinstance(maybe_images, Sequence) and not isinstance(maybe_images, (str, bytes)):
+                raw_images = maybe_images
+        normalized_images: List[Dict[str, str]] = []
+        for item in raw_images or ():
+            if not isinstance(item, Mapping):
+                continue
+            b64_data = str(item.get("data") or "").strip()
+            mime_type = str(item.get("mime_type") or item.get("mimeType") or "image/png").strip()
+            if b64_data:
+                normalized_images.append({
+                    "type": "image",
+                    "data": b64_data,
+                    "mimeType": mime_type,
+                })
 
         prompt_parts = [_ACP_STATIC_INSTRUCTION]
         if system_prompt and system_prompt.strip():
@@ -469,6 +497,7 @@ class AcpGenerationBackend(GenerationBackend):
             "max_output_bytes": max_output_bytes,
             "concurrency_limit": concurrency_limit,
             "model_override": bool(configured_model),
+            "image_blocks": len(normalized_images),
         }
 
         arg_candidates: List[Tuple[str, ...]] = [active_candidate.acp_args]
@@ -486,6 +515,7 @@ class AcpGenerationBackend(GenerationBackend):
                         executable=executable,
                         acp_args=acp_args,
                         prompt_text=full_prompt_text,
+                        image_blocks=normalized_images,
                         configured_model=configured_model,
                         timeout_seconds=timeout_seconds,
                         max_output_bytes=max_output_bytes,
@@ -551,6 +581,7 @@ class AcpGenerationBackend(GenerationBackend):
         executable: str,
         acp_args: Sequence[str],
         prompt_text: str,
+        image_blocks: Sequence[Mapping[str, str]] = (),
         configured_model: str,
         timeout_seconds: int,
         max_output_bytes: int,
@@ -912,7 +943,7 @@ class AcpGenerationBackend(GenerationBackend):
                         )
 
                     try:
-                        call_rpc(
+                        init_res = call_rpc(
                             "initialize",
                             {
                                 "protocolVersion": ACP_PROTOCOL_VERSION,
@@ -927,6 +958,25 @@ class AcpGenerationBackend(GenerationBackend):
                             },
                             initializing=True,
                         )
+                        if image_blocks:
+                            agent_caps = init_res.get("agentCapabilities")
+                            prompt_caps = (
+                                agent_caps.get("promptCapabilities")
+                                if isinstance(agent_caps, Mapping)
+                                else None
+                            )
+                            if isinstance(prompt_caps, Mapping) and prompt_caps.get("image") is False:
+                                raise self._error(
+                                    GenerationErrorCode.CAPABILITY_UNSUPPORTED,
+                                    stage="execution",
+                                    retryable=False,
+                                    fallbackable=True,
+                                    details={
+                                        **diagnostics,
+                                        "reason": "acp_vision_not_supported",
+                                        "acp_stage": "initialize",
+                                    },
+                                )
                         self._emit_progress(stream_progress_callback, 1)
 
                         session_res = call_rpc(
@@ -993,11 +1043,15 @@ class AcpGenerationBackend(GenerationBackend):
                                 )
                             resolved_model = matched_choice.wire_value
 
+                        prompt_payload: List[Dict[str, Any]] = [
+                            {"type": "text", "text": prompt_text},
+                            *[dict(block) for block in image_blocks],
+                        ]
                         prompt_res = call_rpc(
                             "session/prompt",
                             {
                                 "sessionId": session_id,
-                                "prompt": [{"type": "text", "text": prompt_text}],
+                                "prompt": prompt_payload,
                             },
                         )
                         stop_reason = str(

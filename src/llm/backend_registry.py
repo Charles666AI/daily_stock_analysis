@@ -24,9 +24,12 @@ ACP_GENERATION_BACKEND_IDS = frozenset({
     GEMINI_ACP_BACKEND_ID,
 })
 LOCAL_CLI_GENERATION_BACKEND_IDS = EXEC_CLI_GENERATION_BACKEND_IDS | ACP_GENERATION_BACKEND_IDS
-AGENT_CAPABLE_BACKEND_IDS = frozenset({LITELLM_BACKEND_ID})
-# Phase 4 local CLI backends are generation-only today. Keep this derived so a
-# future agent-capable local backend does not remain classified as generation-only.
+AGENT_CAPABLE_BACKEND_IDS = frozenset({
+    LITELLM_BACKEND_ID,
+    GEMINI_ACP_BACKEND_ID,
+})
+# Phase 4 exec-CLI backends are generation-only today; native ACP supports
+# host-owned tool loops and vision content blocks.
 GENERATION_ONLY_BACKEND_IDS = LOCAL_CLI_GENERATION_BACKEND_IDS - AGENT_CAPABLE_BACKEND_IDS
 
 SUPPORTED_GENERATION_BACKENDS = frozenset({
@@ -125,9 +128,9 @@ def resolve_generation_fallback_backend_id(config: Any) -> Optional[str]:
 def resolve_agent_generation_backend_id(config: Any) -> str:
     """Return the Agent tool-calling backend id.
 
-    Phase 4 keeps Agent tool-calling on LiteLLM for auto. Explicit local
-    backends are returned so the Agent adapter can reject or fallback
-    explicitly instead of treating text-only output as successful tool use.
+    Exec-CLI local backends remain generation-only on ``auto``, whereas native
+    ``gemini_acp`` is inherited automatically on ``auto`` unless the caller
+    explicitly pins ``AGENT_BACKEND=litellm`` or ``AGENT_LITELLM_MODEL``.
     """
     backend_id = normalize_backend_id(
         _read_backend_config_value(
@@ -140,5 +143,22 @@ def resolve_agent_generation_backend_id(config: Any) -> str:
     if backend_id not in SUPPORTED_AGENT_GENERATION_BACKENDS:
         raise _unsupported_backend_error(backend_id, field="AGENT_GENERATION_BACKEND")
     if backend_id == AUTO_AGENT_BACKEND_ID:
+        chat_backend = normalize_backend_id(
+            _read_backend_config_value(config, "agent_backend", AUTO_AGENT_BACKEND_ID),
+            default=AUTO_AGENT_BACKEND_ID,
+        )
+        if chat_backend == GEMINI_ACP_BACKEND_ID:
+            return GEMINI_ACP_BACKEND_ID
+        if chat_backend == LITELLM_BACKEND_ID:
+            return LITELLM_BACKEND_ID
+        generation_backend = normalize_backend_id(
+            _read_backend_config_value(config, "generation_backend", LITELLM_BACKEND_ID),
+            default=LITELLM_BACKEND_ID,
+        )
+        explicit_agent_model = str(
+            _read_backend_config_value(config, "agent_litellm_model", "") or ""
+        ).strip()
+        if generation_backend == GEMINI_ACP_BACKEND_ID and not explicit_agent_model:
+            return GEMINI_ACP_BACKEND_ID
         return LITELLM_BACKEND_ID
     return backend_id

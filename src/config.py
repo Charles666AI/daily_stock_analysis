@@ -48,6 +48,7 @@ from src.llm.backend_registry import (
     SUPPORTED_AGENT_GENERATION_BACKENDS,
     SUPPORTED_AGENT_UI_BACKENDS,
     SUPPORTED_GENERATION_BACKENDS,
+    resolve_agent_generation_backend_id,
 )
 from src.llm.local_cli_backend import (
     DEFAULT_GENERATION_BACKEND_MAX_CONCURRENCY,
@@ -122,7 +123,7 @@ _FALLBACK_LITELLM_MODEL_PROVIDERS = _MANAGED_LITELLM_KEY_PROVIDERS | set(SUPPORT
 }
 _FALSEY_ENV_VALUES = {"0", "false", "no", "off"}
 PROMPT_CACHE_DIAGNOSTICS_LEVELS = {"off", "basic", "debug"}
-SUPPORTED_AGENT_BACKENDS = {"auto", "litellm"}
+SUPPORTED_AGENT_BACKENDS = {"auto", "litellm", "gemini_acp"}
 AGENT_BACKEND_REMOVED_MESSAGE = (
     "Codex App Server 问股后端已移除。请在 Agent 设置中主动改为默认执行方式，并配置所需模型来源。"
     "独立 Codex CLI 普通报告不受本项移除影响。"
@@ -3683,12 +3684,20 @@ class Config:
         kill-switch. Explicit local CLI Agent backends are unavailable because
         they are text generation backends, not Agent tool-calling runtimes.
         """
-        if (self.agent_generation_backend or AUTO_AGENT_BACKEND_ID).strip().lower() in GENERATION_ONLY_BACKEND_IDS:
+        if self._agent_mode_explicit and not self.agent_mode:
             return False
+        try:
+            effective_agent_backend = resolve_agent_generation_backend_id(self)
+        except Exception:
+            return False
+        if effective_agent_backend in GENERATION_ONLY_BACKEND_IDS:
+            return False
+        if effective_agent_backend == GEMINI_ACP_BACKEND_ID:
+            from src.llm.acp_backend import AcpGenerationBackend
+
+            return AcpGenerationBackend(self).get_config_error() is None
         # Phase 3 no longer lets AGENT_MODE=true bypass tool-route safety.
         if self._agent_mode_explicit:
-            if not self.agent_mode:
-                return False
             primary_model = get_effective_agent_primary_model(self)
             origins = route_deployment_origins(self.llm_model_list, primary_model)
             return not origins.is_hermes_only
@@ -3842,7 +3851,7 @@ class Config:
         elif agent_backend not in SUPPORTED_AGENT_BACKENDS:
             issues.append(ConfigIssue(
                 severity="error",
-                message=f"AGENT_BACKEND 当前支持 auto、litellm。已配置的值为：{agent_backend}。",
+                message=f"AGENT_BACKEND 当前支持 auto、litellm、gemini_acp。已配置的值为：{agent_backend}。",
                 field="AGENT_BACKEND",
                 code="capability_unsupported",
             ))
@@ -3850,7 +3859,7 @@ class Config:
         local_model_prefix = next(
             (
                 backend_id
-                for backend_id in GENERATION_ONLY_BACKEND_IDS
+                for backend_id in LOCAL_CLI_GENERATION_BACKEND_IDS
                 if litellm_model_lower.startswith(f"{backend_id}/")
             ),
             "",

@@ -233,14 +233,22 @@ def _parse_items_from_text(text: str) -> List[Tuple[str, Optional[str], str]]:
 
 
 def _resolve_vision_model() -> str:
-    """Determine the litellm model to use for vision."""
+    """Determine the litellm or ACP model to use for vision."""
     cfg = get_config()
-    # Prefer explicit vision model, then OPENAI_VISION_MODEL alias, then primary litellm model
-    model = (
+    # Prefer explicit vision model, then OPENAI_VISION_MODEL alias
+    explicit_vision = (
         str(cfg.vision_model or "").strip()
         or str(cfg.openai_vision_model or "").strip()
-        or str(cfg.litellm_model or "").strip()
     )
+    if explicit_vision:
+        return explicit_vision
+    if str(getattr(cfg, "generation_backend", "") or "").strip().lower() == "gemini_acp":
+        from src.llm.acp_backend import AcpGenerationBackend
+
+        if AcpGenerationBackend(cfg).get_config_error() is None:
+            acp_model = str(getattr(cfg, "gemini_acp_model", "") or "").strip()
+            return f"gemini_acp/{acp_model}" if acp_model else "gemini_acp"
+    model = str(cfg.litellm_model or "").strip()
     if not model:
         # Fallback: infer from available keys
         if cfg.gemini_api_keys:
@@ -485,11 +493,23 @@ def _deployment_allows_empty_api_key(deployment: Dict[str, Any]) -> bool:
 
 
 def _call_litellm_vision(image_b64: str, mime_type: str, api_key: Optional[str] = None) -> str:
-    """Extract stock codes from an image using the configured LLM transport (OpenAI vision format)."""
+    """Extract stock codes from an image using the configured LLM transport or ACP vision."""
     cfg = get_config()
     model = _resolve_vision_model()
     if not model:
         raise ValueError("未配置 Vision API。请设置 LITELLM_MODEL 或相关 API Key。")
+    model_lower = model.strip().lower()
+    if model_lower == "gemini_acp" or model_lower.startswith("gemini_acp/"):
+        from src.llm.acp_backend import AcpGenerationBackend
+
+        result = AcpGenerationBackend(cfg).generate(
+            EXTRACT_PROMPT,
+            {"timeout": VISION_API_TIMEOUT, "max_output_tokens": 1024},
+            images=[{"mime_type": mime_type, "data": image_b64}],
+        )
+        if result.text and result.text.strip():
+            return result.text
+        raise ValueError("ACP vision returned empty response")
     if route_has_hermes(getattr(cfg, "llm_model_list", []) or [], model):
         raise ValueError("Hermes Vision 未验证：VISION_MODEL 不能选择包含 Hermes deployment 的 route。")
 

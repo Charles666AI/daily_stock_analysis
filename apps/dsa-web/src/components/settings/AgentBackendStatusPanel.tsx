@@ -19,9 +19,9 @@ interface AgentBackendStatusPanelProps {
 }
 
 function backendLabel(backendId: string, t: ReturnType<typeof useUiLanguage>['t']): string {
-  return backendId === 'codex_app_server'
-    ? t('settings.agentBackendRemovedLabel')
-    : t('settings.agentBackendDefaultLabel');
+  if (backendId === 'codex_app_server') return t('settings.agentBackendRemovedLabel');
+  if (backendId === 'gemini_acp') return t('settings.agentBackendAcpLabel');
+  return t('settings.agentBackendDefaultLabel');
 }
 
 function statusMessage(status: AgentBackendStatusResponse, t: ReturnType<typeof useUiLanguage>['t']): string {

@@ -37,6 +37,7 @@ def _config(**overrides):
 
 
 def _write_fake_acp_server(tmp_path: Path, body: str) -> str:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     script_path = tmp_path / "fake_acp_agent.py"
     script_path.write_text(body, encoding="utf-8")
     return str(script_path)
@@ -530,7 +531,7 @@ def test_status_service_and_doctor_support_gemini_acp() -> None:
     assert primary["backend_type"] == "local_cli"
     assert primary["available"] is True
     assert primary["supports_stream"] is True
-    assert primary["supports_tools"] is False
+    assert primary["supports_tools"] is True
     assert status["fallback_backend_id"] == "litellm"
 
     with pytest.raises(GenerationError):
@@ -547,3 +548,176 @@ def test_status_service_and_doctor_support_gemini_acp() -> None:
         report = run_doctor_diagnostics(cfg)
     assert report["checks"]["llm"]["generation_backend"] == "gemini_acp"
     assert report["checks"]["llm"]["status"] == "error"
+
+
+def test_acp_backend_sends_image_blocks_and_checks_vision_capability(tmp_path: Path) -> None:
+    vision_server = """
+import json
+import sys
+
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    req_id = msg.get("id")
+    method = msg.get("method")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {"promptCapabilities": {"image": True}},
+            },
+        }) + "\\n")
+        sys.stdout.flush()
+    elif method == "session/new":
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {"sessionId": "sess-vision"},
+        }) + "\\n")
+        sys.stdout.flush()
+    elif method == "session/prompt":
+        blocks = params["prompt"]
+        assert len(blocks) == 2
+        assert blocks[0]["type"] == "text"
+        assert blocks[1] == {"type": "image", "data": "YWJjZA==", "mimeType": "image/png"}
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": "sess-vision",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": '[{"code": "600519", "name": "贵州茅台", "confidence": "high"}]'},
+                },
+            },
+        }) + "\\n")
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}}) + "\\n")
+        sys.stdout.flush()
+"""
+    backend = _make_acp_backend(tmp_path, vision_server)
+    res = backend.generate(
+        "EXTRACT",
+        {"timeout": 30},
+        images=[{"mime_type": "image/png", "data": "YWJjZA=="}],
+    )
+    assert "600519" in res.text
+
+    no_vision_server = vision_server.replace('"image": True', '"image": False')
+    backend_no_vision = _make_acp_backend(tmp_path / "novision", no_vision_server)
+    with pytest.raises(GenerationError) as exc_info:
+        backend_no_vision.generate(
+            "EXTRACT",
+            {},
+            images=[{"mime_type": "image/png", "data": "YWJjZA=="}],
+        )
+    assert exc_info.value.error_code is GenerationErrorCode.CAPABILITY_UNSUPPORTED
+
+
+def test_llm_tool_adapter_executes_acp_tool_roundtrip(tmp_path: Path) -> None:
+    from src.agent.llm_adapter import LLMToolAdapter
+    from src.services.agent_model_service import list_agent_model_deployments
+
+    tool_server = """
+import json
+import sys
+
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    req_id = msg.get("id")
+    method = msg.get("method")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": 1}}) + "\\n")
+        sys.stdout.flush()
+    elif method == "session/new":
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {"sessionId": "sess-tool"},
+        }) + "\\n")
+        sys.stdout.flush()
+    elif method == "session/set_model":
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"success": True}}) + "\\n")
+        sys.stdout.flush()
+    elif method == "session/prompt":
+        prompt_text = params["prompt"][0]["text"]
+        if "<tool_result tool_call_id=" not in prompt_text:
+            reply = json.dumps({"_dsa_tool_calls": [{"name": "get_realtime_quote", "arguments": {"stock_code": "600519"}}]})
+        else:
+            assert "1520.5" in prompt_text
+            reply = "贵州茅台 (600519) 当前最新价为 1520.5 元。"
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": "sess-tool",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": reply},
+                },
+            },
+        }) + "\\n")
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}}) + "\\n")
+        sys.stdout.flush()
+"""
+    acp_backend = _make_acp_backend(tmp_path, tool_server, gemini_acp_model="gemini-4-carbon-high")
+    cfg = _config(
+        generation_backend="gemini_acp",
+        agent_generation_backend="auto",
+        agent_backend="auto",
+        gemini_acp_model="gemini-4-carbon-high",
+        litellm_model="",
+        agent_litellm_model="",
+        litellm_fallback_models=[],
+        llm_model_list=[],
+        llm_temperature=0.2,
+    )
+    with patch("src.llm.acp_backend.AcpGenerationBackend", return_value=acp_backend), \
+         patch("src.agent.llm_adapter.register_model"):
+        adapter = LLMToolAdapter(cfg)
+        deployments = list_agent_model_deployments(cfg)
+
+        tools = [{
+            "type": "function",
+            "function": {
+                "name": "get_realtime_quote",
+                "description": "Fetch live stock quote",
+                "parameters": {"type": "object", "properties": {"stock_code": {"type": "string"}}},
+            },
+        }]
+        messages = [
+            {"role": "system", "content": "You are a stock analyst."},
+            {"role": "user", "content": "查询茅台实时价格"},
+        ]
+        step1 = adapter.call_with_tools(messages, tools)
+        assert step1.finish_reason == "tool_calls"
+        assert len(step1.tool_calls) == 1
+        assert step1.tool_calls[0].name == "get_realtime_quote"
+        assert step1.tool_calls[0].arguments == {"stock_code": "600519"}
+
+        messages.append({
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{
+                "id": step1.tool_calls[0].id,
+                "name": "get_realtime_quote",
+                "arguments": {"stock_code": "600519"},
+            }],
+        })
+        messages.append({
+            "role": "tool",
+            "name": "get_realtime_quote",
+            "tool_call_id": step1.tool_calls[0].id,
+            "content": '{"stock_code": "600519", "price": 1520.5}',
+        })
+        step2 = adapter.call_with_tools(messages, tools)
+        assert step2.finish_reason == "stop"
+        assert not step2.tool_calls
+        assert "1520.5" in (step2.content or "")
+
+    assert len(deployments) == 1
+    assert deployments[0]["provider"] == "gemini_acp"
+    assert deployments[0]["model"] == "gemini-4-carbon-high"
+    assert deployments[0]["is_primary"] is True

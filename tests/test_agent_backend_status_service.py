@@ -58,3 +58,26 @@ def test_missing_litellm_primary_is_still_unavailable():
     status = AgentBackendStatusService(effective_map={"AGENT_BACKEND": "litellm"}).get_status()
     assert status["error_code"] == "capability_unsupported"
     assert status["message"] == "no_agent_primary"
+
+
+def test_gemini_acp_status_available_without_api_keys_or_subprocess(monkeypatch):
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: pytest.fail("status must not launch a process"))
+    monkeypatch.setattr("src.llm.acp_backend.shutil.which", lambda name: "/usr/local/bin/agy" if name == "agy" else None)
+    monkeypatch.setattr("src.llm.acp_backend.os.access", lambda *_a, **_k: True)
+
+    status = AgentBackendStatusService(
+        effective_map={
+            "GENERATION_BACKEND": "gemini_acp",
+            "GEMINI_ACP_MODEL": "gemini-4-carbon-high",
+            "AGENT_BACKEND": "auto",
+        }
+    ).get_status()
+
+    assert status == {
+        "backend": "gemini_acp",
+        "available": True,
+        "experimental": False,
+        "version": None,
+        "error_code": None,
+        "message": None,
+    }

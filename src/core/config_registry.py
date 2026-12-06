@@ -4126,13 +4126,15 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "options": [
             {"label": "Auto (recommended)", "value": "auto"},
             {"label": "Default model settings", "value": "litellm"},
+            {"label": "Gemini CLI ACP (experimental)", "value": "gemini_acp"},
         ],
-        "validation": {"enum": ["auto", "litellm"]},
+        "validation": {"enum": ["auto", "litellm", "gemini_acp"]},
         "display_order": 2,
         "help_key": "settings.agent.AGENT_BACKEND",
         "examples": [
             "AGENT_BACKEND=auto",
             "AGENT_BACKEND=litellm",
+            "AGENT_BACKEND=gemini_acp",
         ],
         "docs": [
             {
@@ -4155,13 +4157,15 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "options": [
             {"label": "Auto", "value": "auto"},
             {"label": "Default model settings", "value": "litellm"},
+            {"label": "Gemini CLI ACP (experimental)", "value": "gemini_acp"},
         ],
-        "validation": {"enum": ["auto", "litellm"]},
+        "validation": {"enum": ["auto", "litellm", "gemini_acp"]},
         "display_order": 3,
         "help_key": "settings.agent.AGENT_GENERATION_BACKEND",
         "examples": [
             "AGENT_GENERATION_BACKEND=auto",
             "AGENT_GENERATION_BACKEND=litellm",
+            "AGENT_GENERATION_BACKEND=gemini_acp",
         ],
         "docs": [
             {

@@ -7,7 +7,11 @@ from typing import Any, Dict, List
 
 from src.config import get_effective_agent_models_to_try, get_effective_agent_primary_model
 from src.agent.litellm_route_resolution import resolve_agent_litellm_route
-from src.llm.backend_registry import GENERATION_ONLY_BACKEND_IDS
+from src.llm.backend_registry import (
+    GEMINI_ACP_BACKEND_ID,
+    GENERATION_ONLY_BACKEND_IDS,
+    resolve_agent_generation_backend_id,
+)
 
 
 _PLACEHOLDER_TO_PROVIDER = {
@@ -126,6 +130,28 @@ def list_agent_model_deployments(config) -> List[Dict[str, Any]]:
     """Return configured Agent model deployments without exposing secrets."""
     if (getattr(config, "agent_generation_backend", "") or "").strip().lower() in GENERATION_ONLY_BACKEND_IDS:
         return []
+    try:
+        resolved_backend = resolve_agent_generation_backend_id(config)
+    except Exception:
+        resolved_backend = ""
+    if resolved_backend == GEMINI_ACP_BACKEND_ID:
+        from src.llm.acp_backend import AcpGenerationBackend
+
+        if AcpGenerationBackend(config).get_config_error() is not None:
+            return []
+        acp_model = (getattr(config, "gemini_acp_model", None) or "").strip() or GEMINI_ACP_BACKEND_ID
+        return [
+            {
+                "deployment_id": f"acp:{GEMINI_ACP_BACKEND_ID}:{acp_model}",
+                "model": acp_model,
+                "provider": GEMINI_ACP_BACKEND_ID,
+                "source": GEMINI_ACP_BACKEND_ID,
+                "api_base": None,
+                "deployment_name": "Antigravity ACP",
+                "is_primary": True,
+                "is_fallback": False,
+            }
+        ]
 
     deployments = _build_non_legacy_deployments(config)
     if not deployments:

@@ -9,9 +9,9 @@ import pytest
 
 from src.agent.llm_adapter import LLMToolAdapter
 from src.agent.litellm_route_resolution import resolve_agent_litellm_route
-from src.llm.backend_registry import LOCAL_CLI_GENERATION_BACKEND_IDS
+from src.llm.backend_registry import GENERATION_ONLY_BACKEND_IDS
 
-LOCAL_CLI_BACKENDS = sorted(LOCAL_CLI_GENERATION_BACKEND_IDS)
+GENERATION_ONLY_BACKENDS = sorted(GENERATION_ONLY_BACKEND_IDS)
 
 
 def _config(**overrides):
@@ -201,7 +201,7 @@ def test_agent_auto_ignores_local_generation_backend_when_litellm_route_exists(
     assert resolution.reason == ""
 
 
-@pytest.mark.parametrize("agent_backend", LOCAL_CLI_BACKENDS)
+@pytest.mark.parametrize("agent_backend", GENERATION_ONLY_BACKENDS)
 def test_agent_explicit_local_cli_backend_remains_unsupported(agent_backend: str) -> None:
     resolution = resolve_agent_litellm_route(
         _config(
@@ -215,7 +215,7 @@ def test_agent_explicit_local_cli_backend_remains_unsupported(agent_backend: str
     assert resolution.reason == "unsupported_agent_backend"
 
 
-@pytest.mark.parametrize("generation_backend", LOCAL_CLI_BACKENDS)
+@pytest.mark.parametrize("generation_backend", GENERATION_ONLY_BACKENDS)
 def test_llm_tool_adapter_available_for_agent_auto_with_local_generation_backend(
     generation_backend: str,
 ) -> None:
@@ -229,6 +229,23 @@ def test_llm_tool_adapter_available_for_agent_auto_with_local_generation_backend
 
     assert adapter.is_available is True
     assert adapter._litellm_available is True
+    assert adapter._backend_error is None
+
+
+def test_llm_tool_adapter_uses_gemini_acp_for_agent_auto_without_api_keys() -> None:
+    with patch("src.llm.acp_backend.shutil.which", return_value="/usr/local/bin/agy"), \
+         patch("src.llm.acp_backend.os.access", return_value=True):
+        adapter = LLMToolAdapter(
+            _config(
+                generation_backend="gemini_acp",
+                agent_generation_backend="auto",
+                gemini_acp_model="gemini-4-carbon-high",
+            )
+        )
+
+    assert adapter.is_available is True
+    assert adapter._acp_available is True
+    assert adapter.primary_provider == "gemini_acp"
     assert adapter._backend_error is None
 
 

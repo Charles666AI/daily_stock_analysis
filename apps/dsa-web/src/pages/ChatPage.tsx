@@ -1089,7 +1089,13 @@ const ChatPage: React.FC = () => {
                   variant={agentStatus.errorCode === 'backend_removed' ? 'warning' : 'history'}
                   size="sm"
                 >
-                  {t(agentStatus.errorCode === 'backend_removed' ? 'settings.agentBackendRemovedLabel' : 'chat.defaultBackendBadge')}
+                  {t(
+                    agentStatus.errorCode === 'backend_removed'
+                      ? 'settings.agentBackendRemovedLabel'
+                      : agentStatus.backend === 'gemini_acp'
+                        ? 'chat.acpBackendBadge'
+                        : 'chat.defaultBackendBadge',
+                  )}
                 </Badge>
               ) : null}
             </h1>
@@ -1290,7 +1296,13 @@ const ChatPage: React.FC = () => {
                         </Badge> : null}
                         {msg.backend ? (
                           <Badge variant={msg.backend === 'codex_app_server' ? 'warning' : 'history'} size="sm">
-                            {t(msg.backend === 'codex_app_server' ? 'chat.historicalCodexBackendBadge' : 'chat.defaultBackendBadge')}
+                            {t(
+                              msg.backend === 'codex_app_server'
+                                ? 'chat.historicalCodexBackendBadge'
+                                : msg.backend === 'gemini_acp'
+                                  ? 'chat.acpBackendBadge'
+                                  : 'chat.defaultBackendBadge',
+                            )}
                           </Badge>
                         ) : null}
                       </div>

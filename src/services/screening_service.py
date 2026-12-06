@@ -1975,6 +1975,12 @@ def _build_screening_runtime_env(config: Config, *, max_results: Optional[int] =
             return
         put(key, value)
 
+    put("GENERATION_BACKEND", getattr(config, "generation_backend", None))
+    put("GEMINI_ACP_MODEL", getattr(config, "gemini_acp_model", None))
+    put("GENERATION_BACKEND_TIMEOUT_SECONDS", getattr(config, "generation_backend_timeout_seconds", None))
+    put("GENERATION_BACKEND_MAX_OUTPUT_BYTES", getattr(config, "generation_backend_max_output_bytes", None))
+    put("GENERATION_BACKEND_MAX_CONCURRENCY", getattr(config, "generation_backend_max_concurrency", None))
+    put("LOCAL_CLI_BACKEND_MAX_CONCURRENCY", getattr(config, "local_cli_backend_max_concurrency", None))
     litellm_model, fallback_models = _resolve_screening_llm_models(config)
     put("LITELLM_MODEL", litellm_model)
     if fallback_models:
