@@ -449,12 +449,13 @@ def resolve_fallback_litellm_wire_models(
 # ============================================================
 
 class LLMToolAdapter:
-    """Unified adapter for tool-calling via LiteLLM.
+    """Unified adapter for tool-calling via LiteLLM or local ACP."""
 
-    Supports all providers (Gemini, Anthropic, OpenAI, DeepSeek, etc.) through
-    a single litellm.completion() interface with optional Router for multi-key
-    load balancing.
-    """
+    _acp_available: bool = False
+    _acp_backend: Any = None
+    _backend_error: Optional[GenerationError] = None
+    _litellm_available: bool = False
+    _router: Any = None
 
     def __init__(self, config=None):
         config = config or get_config()
@@ -698,15 +699,19 @@ class LLMToolAdapter:
     @property
     def is_available(self) -> bool:
         """True if litellm or ACP is configured and ready."""
-        if self._backend_error is not None:
+        if getattr(self, "_backend_error", None) is not None:
             return False
-        return self._router is not None or self._litellm_available or self._acp_available
+        return (
+            getattr(self, "_router", None) is not None
+            or bool(getattr(self, "_litellm_available", False))
+            or bool(getattr(self, "_acp_available", False))
+        )
 
     @property
     def primary_provider(self) -> str:
         """Provider name extracted from active backend or litellm_model prefix."""
-        if self._acp_available:
-            return self._generation_backend_id or GEMINI_ACP_BACKEND_ID
+        if getattr(self, "_acp_available", False):
+            return getattr(self, "_generation_backend_id", "") or GEMINI_ACP_BACKEND_ID
         model = get_effective_agent_primary_model(self._config)
         if "/" in model:
             return model.split("/")[0]
@@ -778,7 +783,7 @@ class LLMToolAdapter:
             )
             logger.error(error_msg)
             return LLMResponse(content=error_msg, provider="error")
-        if self._acp_available and self._acp_backend is not None:
+        if getattr(self, "_acp_available", False) and getattr(self, "_acp_backend", None) is not None:
             return self._call_acp_model(
                 messages,
                 tools or [],

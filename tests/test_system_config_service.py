@@ -2910,7 +2910,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
             payload = self.service.get_config(include_schema=True)
             item = next(item for item in payload["items"] if item["key"] == "AGENT_BACKEND")
             self.assertEqual(item["value"], "codex_app_server")
-            self.assertEqual(item["schema"]["validation"]["enum"], ["auto", "litellm"])
+            self.assertEqual(item["schema"]["validation"]["enum"], ["auto", "litellm", "gemini_acp"])
             self.assertIn("AGENT_BACKEND=codex_app_server", self.service.export_env()["content"])
             self.service.update(config_version=self.manager.get_config_version(),
                                 items=[{"key": "LOG_LEVEL", "value": "DEBUG"}], reload_now=False)
