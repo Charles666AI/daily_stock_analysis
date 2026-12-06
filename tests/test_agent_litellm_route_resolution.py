@@ -184,7 +184,7 @@ def test_agent_resolver_preserves_direct_model_without_preflight_credentials() -
     ]
 
 
-@pytest.mark.parametrize("generation_backend", LOCAL_CLI_BACKENDS)
+@pytest.mark.parametrize("generation_backend", GENERATION_ONLY_BACKENDS)
 def test_agent_auto_ignores_local_generation_backend_when_litellm_route_exists(
     generation_backend: str,
 ) -> None:
